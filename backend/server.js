@@ -55,4 +55,5 @@ sequelize.sync()
 })
 .catch((err) => {
   console.error("Database sync failed:", err);
+  process.exit(1);
 })
