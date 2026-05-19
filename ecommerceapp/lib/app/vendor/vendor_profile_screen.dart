@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:pet_shop/base/constant.dart';
-import 'package:pet_shop/base/get/login_data_controller.dart';
-import 'package:pet_shop/base/get/route_key.dart';
-import 'package:pet_shop/services/vendor_api.dart';
+import 'package:nirvista_e_commerce/base/constant.dart';
+import 'package:nirvista_e_commerce/base/get/login_data_controller.dart';
+import 'package:nirvista_e_commerce/base/get/route_key.dart';
+import 'package:nirvista_e_commerce/services/vendor_api.dart';
 
 const _kTeal = Color(0xFF0D9488);
 const _kTealDark = Color(0xFF0F766E);

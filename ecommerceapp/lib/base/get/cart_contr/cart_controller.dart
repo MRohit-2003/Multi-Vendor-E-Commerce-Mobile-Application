@@ -1,7 +1,7 @@
 import 'package:get/get.dart';
-import 'package:pet_shop/services/cart_api.dart';
-import 'package:pet_shop/app/model/api_models.dart';
-import 'package:pet_shop/base/get/login_data_controller.dart';
+import 'package:nirvista_e_commerce/services/cart_api.dart';
+import 'package:nirvista_e_commerce/app/model/api_models.dart';
+import 'package:nirvista_e_commerce/base/get/login_data_controller.dart';
 
 class CartController extends GetxController {
   Rx<CartModel?> cartModel = Rx<CartModel?>(null);

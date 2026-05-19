@@ -1,4 +1,4 @@
-package com.example.pet_shop
+package com.example.nirvista_e_commerce
 
 import io.flutter.embedding.android.FlutterActivity
 

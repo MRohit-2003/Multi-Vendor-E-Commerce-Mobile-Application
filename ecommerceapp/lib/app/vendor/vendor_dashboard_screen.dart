@@ -5,16 +5,16 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:http/http.dart' as http;
-import 'package:pet_shop/base/get/login_data_controller.dart';
+import 'package:nirvista_e_commerce/base/get/login_data_controller.dart';
 import '../../services/vendor_api.dart';
 import '../../services/vendor_order_api.dart';
-import 'package:pet_shop/services/product_api.dart';
-import 'package:pet_shop/services/brand_api.dart';
-import 'package:pet_shop/services/category_api.dart';
-import 'package:pet_shop/app/model/api_models.dart';
-import 'package:pet_shop/base/get/route_key.dart';
-import 'package:pet_shop/base/constant.dart';
-import 'package:pet_shop/base/get/bottom_selection_controller.dart';
+import 'package:nirvista_e_commerce/services/product_api.dart';
+import 'package:nirvista_e_commerce/services/brand_api.dart';
+import 'package:nirvista_e_commerce/services/category_api.dart';
+import 'package:nirvista_e_commerce/app/model/api_models.dart';
+import 'package:nirvista_e_commerce/base/get/route_key.dart';
+import 'package:nirvista_e_commerce/base/constant.dart';
+import 'package:nirvista_e_commerce/base/get/bottom_selection_controller.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  DESIGN TOKENS — teal theme, strengthened
@@ -203,10 +203,37 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
     try { await fn(); } finally { if (loader && mounted) setState(() => _isBusy = false); }
   }
 
+  // ── Token Validation & Auto-Logout ──────────────────────────────────────
+  
+  /// Checks if API response indicates invalid/expired token and redirects to login if so
+  bool _checkTokenValidity(Map<String, dynamic> response) {
+    final statusCode = response['statusCode'];
+    final message = response['message']?.toString().toLowerCase() ?? '';
+    
+    // Check for 401 Unauthorized or token-related error messages
+    if (statusCode == 401 || 
+        message.contains('unauthorized') || 
+        message.contains('token') || 
+        message.contains('expired') ||
+        message.contains('invalid')) {
+      _handleInvalidToken();
+      return false;
+    }
+    return true;
+  }
+
+  /// Handles invalid token by logging out and redirecting to login screen
+  void _handleInvalidToken() {
+    debugPrint('[Auth] Invalid token detected. Redirecting to login...');
+    _snack('Session expired. Please log in again.', true);
+    _logout();
+  }
+
   // ── API wrappers ─────────────────────────────────────────────────────────
 
   Future<void> _fetchProducts({bool loader = false}) => _run(() async {
     final r = await VendorApiService.getVendorProducts(_token);
+    if (!_checkTokenValidity(r)) return;
     if (r['success'] == true) {
       final d = r['data'];
       if (d is Map && d['products'] is List) {
@@ -221,9 +248,9 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
             rawList[i]['variants'] = models[i].variants.map((v) => <String, dynamic>{
               'id': v.id,
               'variantName': v.variantName,
-              'sku': v.id,
+              // 'sku': v.id,
               'price': v.price,
-              'discountPrice': v.discountPrice,
+              // 'discountPrice': v.discountPrice,
               'stock': v.stock,
               'images': v.images,
             }).toList();
@@ -243,6 +270,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
   Future<void> _fetchBrands() async {
     try {
       final r = await BrandApiService.getAllBrands();
+      if (!_checkTokenValidity(r)) return;
       if (r['success'] == true) {
         final d = r['data'];
         if (mounted) setState(() => _brands = d is List ? d : []);
@@ -255,6 +283,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
   Future<void> _fetchCategories() async {
     try {
       final r = await CategoryApiService.getAllCategories();
+      if (!_checkTokenValidity(r)) return;
       if (r['success'] == true) {
         final d = r['data'];
         if (mounted) {
@@ -306,6 +335,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
 
   Future<void> _createProduct(Map<String, dynamic> body) => _run(() async {
     final r = await VendorApiService.createVendorProduct(_token, body);
+    if (!_checkTokenValidity(r)) return;
     if (r['success'] == true) {
       if (r['data'] != null && r['data'] is Map<String, dynamic>) {
         final newProduct = r['data'] as Map<String, dynamic>;
@@ -323,6 +353,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
 
   Future<void> _addVariant(String productId, Map<String, dynamic> payload) => _run(() async {
     final r = await VendorApiService.addVariant(_token, productId, payload);
+    if (!_checkTokenValidity(r)) return;
     _snack(r['message'] ?? 'Variant added', r['success'] != true);
     if (r['success'] == true) await _fetchProducts();
   });
@@ -331,6 +362,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
     final r = await VendorApiService.updateVendorProduct(_token, productId, {
       'variants': [{...payload, 'id': variantId}]
     });
+    if (!_checkTokenValidity(r)) return;
     _snack(r['message'] ?? 'Variant updated', r['success'] != true);
     if (r['success'] == true) await _fetchProducts();
   });
@@ -339,6 +371,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
     if (keyword.trim().isEmpty) { await _fetchProducts(loader: true); return; }
     await _run(() async {
       final r = await ProductApiService.searchProducts({'keyword': keyword.trim()});
+      if (!_checkTokenValidity(r)) return;
       if (r['success'] == true) {
         final d = r['data'];
         setState(() => _products = d is List ? d : []);
@@ -365,6 +398,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
 
     debugPrint('[Inventory] Raw response: $r');
 
+    if (!_checkTokenValidity(r)) return;
     if (r['success'] == true) {
       final d = r['data'];
       debugPrint('[Inventory] data type=${d.runtimeType}  keys=${d is Map ? (d as Map).keys.toList() : "n/a"}');
@@ -437,12 +471,14 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
           operation: operation,
           lowStockThreshold: lowStockThreshold,
         );
+        if (!_checkTokenValidity(r)) return;
         _snack(r['message'] ?? 'Adjusted', r['success'] != true);
         if (r['success'] == true) await _fetchInventory();
       });
 
   Future<void> _fetchOrders({bool loader = false}) => _run(() async {
     final r = await VendorOrderApiService.getVendorOrders(_token);
+    if (!_checkTokenValidity(r)) return;
     if (r['success'] == true) {
       final d = r['data'];
       if (d is Map && d['orders'] is List) {
@@ -457,6 +493,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
 
   Future<void> _fetchOrderById(String orderId) => _run(() async {
     final r = await VendorOrderApiService.getVendorOrderById(_token, orderId);
+    if (!_checkTokenValidity(r)) return;
     if (r['success'] == true) {
       _showOrderDetailDialog(r['data'] as Map<String, dynamic>? ?? {});
     } else {
@@ -466,6 +503,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
 
   Future<void> _updateFulfillment(String orderId, Map<String, dynamic> payload) => _run(() async {
     final r = await VendorOrderApiService.updateFulfillment(_token, orderId, payload);
+    if (!_checkTokenValidity(r)) return;
     _snack(r['message'] ?? 'Updated', r['success'] != true);
     if (r['success'] == true) await _fetchOrders();
   });
@@ -476,6 +514,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
       'refundQuantity': qty,
       'reason': reason,
     });
+    if (!_checkTokenValidity(r)) return;
     _snack(r['message'] ?? 'Refund processed', r['success'] != true);
     if (r['success'] == true) await _fetchOrders();
   });
@@ -484,6 +523,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
     final sales = await VendorApiService.getVendorSalesAnalytics(_token, timeframe: _analyticsTimeframe);
     final perf  = await VendorApiService.getVendorPerformanceAnalytics(_token, timeframe: _analyticsTimeframe);
     final top   = await VendorApiService.getVendorTopProducts(_token, timeframe: _analyticsTimeframe);
+    if (!_checkTokenValidity(sales) || !_checkTokenValidity(perf) || !_checkTokenValidity(top)) return;
     if (sales['success'] == true) _salesAnalytics = Map<String, dynamic>.from(sales['data'] ?? {});
     if (perf['success'] == true) _performanceAnalytics = Map<String, dynamic>.from(perf['data'] ?? {});
     if (top['success'] == true) {
@@ -520,13 +560,15 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
             color: Colors.white, size: 18),
         const SizedBox(width: 8),
         Expanded(child: Text(msg,
-            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500))),
+            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500, fontSize: 13))),
       ]),
       backgroundColor: isError ? _kRed : _kTeal,
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      margin: const EdgeInsets.all(16),
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       duration: const Duration(seconds: 4),
+      elevation: 8.0,
     ));
   }
 
@@ -1210,7 +1252,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
     final nameC     = TextEditingController();
     final descC     = TextEditingController();
     final priceC    = TextEditingController();
-    final discountC = TextEditingController();
+    // final discountC = TextEditingController();
     final stockC    = TextEditingController();
     final materialC = TextEditingController();
 
@@ -1239,29 +1281,13 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
             onConfirm: () async {
               final title     = nameC.text.trim();
               final priceText = priceC.text.trim();
-              final discText  = discountC.text.trim();
+              // final discText  = discountC.text.trim();
               final stockText = stockC.text.trim();
 
               if (title.isEmpty) { _snack('Product title is required', true); return; }
               if (selectedBrandId == null || selectedBrandId!.isEmpty) { _snack('Please select a brand', true); return; }
               if (selectedCategoryId == null || selectedCategoryId!.isEmpty) { _snack('Please select a category', true); return; }
-
-              final price = priceText.isEmpty ? 0.0 : double.tryParse(priceText);
-              if (price == null) { _snack('Enter a valid price (e.g. 299.99)', true); return; }
-
-              final discountPrice = discText.isEmpty ? null : double.tryParse(discText);
-              final autoSku = '${title.replaceAll(RegExp(r"\s+"), "-").toLowerCase()}-${DateTime.now().millisecondsSinceEpoch}';
-              final defaultVariant = <String, dynamic>{
-                'sku'           : autoSku,
-                'variantName'   : 'Default',
-                'price'         : price,
-                'discountPrice' : discountPrice,
-                'stock'         : int.tryParse(stockText) ?? 0,
-                'images'        : [],
-                'color'         : '',
-                'size'          : '',
-                'approvalStatus': 'pending',
-              };
+              if (variants.isEmpty) { _snack('Add the Product Variants', true); return; }
 
               final effectiveCategoryId =
                   (selectedSubCategoryId != null && selectedSubCategoryId!.isNotEmpty)
@@ -1276,7 +1302,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
                 'material'      : materialC.text.trim(),
                 'listingStatus' : 'active', 
                 'approvalStatus': 'pending',
-                'variants'      : [defaultVariant, ...variants],
+                'variants'      : variants,
               };
 
               Navigator.pop(ctx);
@@ -1386,10 +1412,10 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
                   ),
                 ],
               ],
-              _dInput(priceC,    'Base Price (₹) *',               Icons.currency_rupee_rounded, numeric: true),
-              _dInput(discountC, 'Discount Price (₹)',              Icons.tag_rounded,            numeric: true),
+              // _dInput(priceC,    'Base Price (₹) *',               Icons.currency_rupee_rounded, numeric: true),
+              // _dInput(discountC, 'Discount Price (₹)',              Icons.tag_rounded,            numeric: true),
               _dInput(materialC, 'Material (e.g. cotton, leather)', Icons.texture_rounded),
-              _dInput(stockC,    'Initial Stock',                   Icons.inventory_2_rounded,    numeric: true),
+              // _dInput(stockC,    'Initial Stock',                   Icons.inventory_2_rounded,    numeric: true),
               const SizedBox(height: 8),
               _sectionLabel('Additional Variants'),
               ...variants.asMap().entries.map((e) => _VariantFormCard(
@@ -1493,7 +1519,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
     final skuC         = TextEditingController();
     final variantNameC = TextEditingController();
     final priceC       = TextEditingController();
-    final discountC    = TextEditingController();
+    // final discountC    = TextEditingController();
     final sizeC        = TextEditingController();
     final colorC       = TextEditingController();
     final stockC       = TextEditingController();
@@ -1514,7 +1540,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
               'sku': sku,
               'variantName': variantNameC.text.trim(),
               'price': double.tryParse(priceC.text.trim()) ?? 0,
-              'discountPrice': double.tryParse(discountC.text.trim()),
+              // 'discountPrice': double.tryParse(discountC.text.trim()),
               'size': sizeC.text.trim(),
               'color': colorC.text.trim(),
               'stock': int.tryParse(stockC.text.trim()) ?? 0,
@@ -1522,10 +1548,10 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
             });
           },
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            _dInput(skuC,         'SKU (optional)',     Icons.qr_code_2_rounded),
+            // _dInput(skuC,         'SKU (optional)',     Icons.qr_code_2_rounded),
             _dInput(variantNameC, 'Variant Name',       Icons.label_rounded),
             _dInput(priceC,       'Price (₹)',          Icons.currency_rupee_rounded, numeric: true),
-            _dInput(discountC,    'Discount Price (₹)', Icons.tag_rounded,            numeric: true),
+            // _dInput(discountC,    'Discount Price (₹)', Icons.tag_rounded,            numeric: true),
             _dInput(sizeC,        'Size',               Icons.straighten_rounded),
             _dInput(colorC,       'Color',              Icons.palette_rounded),
             _dInput(stockC,       'Stock',              Icons.inventory_2_rounded,    numeric: true),
@@ -1541,7 +1567,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
     final skuC         = TextEditingController(text: variant['sku']?.toString() ?? '');
     final variantNameC = TextEditingController(text: variant['variantName']?.toString() ?? '');
     final priceC       = TextEditingController(text: variant['price']?.toString() ?? '');
-    final discountC    = TextEditingController(text: variant['discountPrice']?.toString() ?? '');
+    // final discountC    = TextEditingController(text: variant['discountPrice']?.toString() ?? '');
     final sizeC        = TextEditingController(text: variant['size']?.toString() ?? '');
     final colorC       = TextEditingController(text: variant['color']?.toString() ?? '');
     final stockC       = TextEditingController(text: variant['stock']?.toString() ?? '');
@@ -1558,7 +1584,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
               'sku': skuC.text.trim(),
               'variantName': variantNameC.text.trim(),
               'price': double.tryParse(priceC.text.trim()) ?? 0,
-              'discountPrice': double.tryParse(discountC.text.trim()),
+              // 'discountPrice': double.tryParse(discountC.text.trim()),
               'size': sizeC.text.trim(),
               'color': colorC.text.trim(),
               'stock': int.tryParse(stockC.text.trim()) ?? 0,
@@ -1569,7 +1595,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
             _dInput(skuC,         'SKU',                Icons.qr_code_2_rounded),
             _dInput(variantNameC, 'Variant Name',       Icons.label_rounded),
             _dInput(priceC,       'Price (₹)',          Icons.currency_rupee_rounded, numeric: true),
-            _dInput(discountC,    'Discount Price (₹)', Icons.tag_rounded,            numeric: true),
+            // _dInput(discountC,    'Discount Price (₹)', Icons.tag_rounded,            numeric: true),
             _dInput(sizeC,        'Size',               Icons.straighten_rounded),
             _dInput(colorC,       'Color',              Icons.palette_rounded),
             _dInput(stockC,       'Stock',              Icons.inventory_2_rounded,    numeric: true),
@@ -2468,8 +2494,8 @@ class _ProductCard extends StatelessWidget {
     final sku           = firstVariant?['sku'] ?? firstVariant?['variantName'] ?? '—';
     final stock         = firstVariant?['stock'] ?? 0;
     final originalPrice = firstVariant?['price'] ?? product['basePrice'] ?? product['price'] ?? 0;
-    final discountPrice = firstVariant?['discountPrice'];
-    final displayPrice  = (discountPrice != null && (double.tryParse(discountPrice.toString()) ?? 0) > 0) ? discountPrice : originalPrice;
+    // final discountPrice = firstVariant?['discountPrice'];
+    // final displayPrice  = (discountPrice != null && (double.tryParse(discountPrice.toString()) ?? 0) > 0) ? discountPrice : originalPrice;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -2490,16 +2516,16 @@ class _ProductCard extends StatelessWidget {
               const SizedBox(height: 6),
               Wrap(spacing: 14, runSpacing: 6, children: [_InfoChip(Icons.qr_code_2_rounded, sku.toString()), _InfoChip(Icons.inventory_2_rounded, '$stock units')]),
               const SizedBox(height: 8),
-              Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3), decoration: BoxDecoration(color: _kTealLight, borderRadius: BorderRadius.circular(6)),
-                    child: Text('₹$displayPrice', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: _kTealDark))),
-                if (discountPrice != null && (double.tryParse(discountPrice.toString()) ?? 0) > 0)
-                  Text('₹$originalPrice', style: const TextStyle(fontSize: 11, color: Color(0xFF757575), decoration: TextDecoration.lineThrough, decorationColor: Color(0xFF555555), decorationThickness: 1.5)),
-                if (variants.isNotEmpty)
-                  Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(color: _kBg, borderRadius: BorderRadius.circular(6), border: Border.all(color: _kBorder)),
-                      child: Text('${variants.length} variant${variants.length > 1 ? 's' : ''}', style: const TextStyle(fontSize: 11, color: _kTextMuted, fontWeight: FontWeight.w600))),
-              ]),
+              // Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              //   Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3), decoration: BoxDecoration(color: _kTealLight, borderRadius: BorderRadius.circular(6)),
+              //       child: Text('₹$displayPrice', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: _kTealDark))),
+              //   // if (discountPrice != null && (double.tryParse(discountPrice.toString()) ?? 0) > 0)
+              //     // Text('₹$originalPrice', style: const TextStyle(fontSize: 11, color: Color(0xFF757575), decoration: TextDecoration.lineThrough, decorationColor: Color(0xFF555555), decorationThickness: 1.5)),
+              //   if (variants.isNotEmpty)
+              //     Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              //         decoration: BoxDecoration(color: _kBg, borderRadius: BorderRadius.circular(6), border: Border.all(color: _kBorder)),
+              //         child: Text('${variants.length} variant${variants.length > 1 ? 's' : ''}', style: const TextStyle(fontSize: 11, color: _kTextMuted, fontWeight: FontWeight.w600))),
+              // ]),
             ])),
             Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                 decoration: BoxDecoration(color: _statusBg(status), borderRadius: BorderRadius.circular(20)),
@@ -2540,7 +2566,7 @@ class _InventoryCard extends StatelessWidget {
     final available   = (item['availableStock'] as num?)?.toInt() ?? (totalStock - reserved);
     final threshold   = (item['lowStockThreshold'] as num?)?.toInt() ?? 5;
     final price       = item['price'];
-    final discPrice   = item['discountPrice'];
+    // final discPrice   = item['discountPrice'];
     final color       = item['color']?.toString();
     final size        = item['size']?.toString();
     final approvalStatus = item['approvalStatus']?.toString();
@@ -2650,14 +2676,14 @@ class _InventoryCard extends StatelessWidget {
               _InventoryChip(Icons.palette_outlined, color, _kTeal),
             if (size != null && size.isNotEmpty)
               _InventoryChip(Icons.straighten_rounded, size, _kTeal),
-            if (price != null)
-              _InventoryChip(
-                Icons.currency_rupee_rounded,
-                discPrice != null && (double.tryParse(discPrice.toString()) ?? 0) > 0
-                    ? '₹$discPrice  (was ₹$price)'
-                    : '₹$price',
-                _kTealDark,
-              ),
+            // if (price != null)
+            //   _InventoryChip(
+            //     Icons.currency_rupee_rounded,
+            //     discPrice != null && (double.tryParse(discPrice.toString()) ?? 0) > 0
+            //         ? '₹$discPrice  (was ₹$price)'
+            //         : '₹$price',
+            //     _kTealDark,
+            //   ),
             if (approvalStatus != null && approvalStatus.isNotEmpty)
               _InventoryChip(
                 Icons.verified_outlined,
@@ -3115,30 +3141,30 @@ class _VariantFormCard extends StatefulWidget {
 }
 
 class _VariantFormCardState extends State<_VariantFormCard> {
-  late final TextEditingController _skuC, _stockC, _priceC, _discC, _colorC, _sizeC, _urlC;
+  late final TextEditingController _skuC, _variantNameC, _stockC, _priceC, _colorC, _sizeC, _urlC;
   final List<String> _imageUrls = [];
 
   @override
   void initState() {
     super.initState();
-    _skuC   = TextEditingController(text: widget.data['sku']?.toString() ?? '');
-    _stockC = TextEditingController(text: widget.data['stock']?.toString() ?? '');
-    _priceC = TextEditingController(text: widget.data['price']?.toString() ?? '');
-    _discC  = TextEditingController(text: widget.data['discountPrice']?.toString() ?? '');
-    _colorC = TextEditingController(text: widget.data['color']?.toString() ?? '');
-    _sizeC  = TextEditingController(text: widget.data['size']?.toString() ?? '');
+    _skuC        = TextEditingController(text: widget.data['sku']?.toString() ?? '');
+    _variantNameC = TextEditingController(text: widget.data['variantName']?.toString() ?? '');
+    _stockC      = TextEditingController(text: widget.data['stock']?.toString() ?? '');
+    _priceC      = TextEditingController(text: widget.data['price']?.toString() ?? '');
+    _colorC      = TextEditingController(text: widget.data['color']?.toString() ?? '');
+    _sizeC       = TextEditingController(text: widget.data['size']?.toString() ?? '');
     if (widget.data['images'] is List) _imageUrls.addAll((widget.data['images'] as List).map((e) => e.toString()));
     else if (widget.data['imageUrls'] is List) _imageUrls.addAll((widget.data['imageUrls'] as List).map((e) => e.toString()));
-    for (final c in [_skuC, _stockC, _priceC, _discC, _colorC, _sizeC]) { c.addListener(_sync); }
+    for (final c in [_skuC, _variantNameC, _stockC, _priceC, _colorC, _sizeC]) { c.addListener(_sync); }
   }
 
   void _sync() {
     String sku = _skuC.text.trim();
     if (sku.isEmpty) sku = 'variant-${widget.index}-${DateTime.now().millisecondsSinceEpoch}';
     widget.data['sku']           = sku;
+    widget.data['variantName']   = _variantNameC.text.trim();
     widget.data['stock']         = int.tryParse(_stockC.text.trim()) ?? 0;
     widget.data['price']         = double.tryParse(_priceC.text.trim()) ?? 0;
-    widget.data['discountPrice'] = double.tryParse(_discC.text.trim());
     widget.data['color']         = _colorC.text.trim();
     widget.data['size']          = _sizeC.text.trim();
     widget.data['images'] = List<String>.from(_imageUrls);
@@ -3147,7 +3173,7 @@ class _VariantFormCardState extends State<_VariantFormCard> {
 
   @override
   void dispose() {
-    for (final c in [_skuC, _stockC, _priceC, _discC, _colorC, _sizeC]) c.dispose();
+    for (final c in [_skuC, _variantNameC, _stockC, _priceC, _colorC, _sizeC]) c.dispose();
     super.dispose();
   }
 
@@ -3178,12 +3204,12 @@ class _VariantFormCardState extends State<_VariantFormCard> {
       Padding(
         padding: const EdgeInsets.all(14),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          _varInput(_skuC,   'SKU (optional)',      Icons.qr_code_2_rounded),
-          _varInput(_priceC, 'Price (₹)',           Icons.currency_rupee_rounded, numeric: true),
-          _varInput(_discC,  'Discount Price (₹)',  Icons.tag_rounded,            numeric: true),
-          _varInput(_colorC, 'Color',               Icons.palette_rounded),
-          _varInput(_sizeC,  'Size',                Icons.straighten_rounded),
-          _varInput(_stockC, 'Stock',               Icons.inventory_2_rounded,    numeric: true),
+          // _varInput(_skuC,        'SKU (optional)',      Icons.qr_code_2_rounded),
+          _varInput(_variantNameC, 'Variant Name',       Icons.label_rounded),
+          _varInput(_priceC,      'Price (₹)',           Icons.currency_rupee_rounded, numeric: true),
+          _varInput(_colorC,      'Color',               Icons.palette_rounded),
+          _varInput(_sizeC,       'Size',                Icons.straighten_rounded),
+          _varInput(_stockC,      'Stock',               Icons.inventory_2_rounded,    numeric: true),
           const Align(alignment: Alignment.centerLeft, child: Padding(
             padding: EdgeInsets.only(bottom: 8, top: 4),
             child: Text('Variant Images', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _kTealDark)),

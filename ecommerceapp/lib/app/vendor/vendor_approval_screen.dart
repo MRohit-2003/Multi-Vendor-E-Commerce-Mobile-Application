@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:pet_shop/base/get/route_key.dart';
+import 'package:nirvista_e_commerce/base/get/route_key.dart';
 
 class VendorApprovalScreen extends StatefulWidget {
   const VendorApprovalScreen({super.key});

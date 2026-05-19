@@ -3,8 +3,8 @@ import 'package:dotted_line/dotted_line.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
-import 'package:pet_shop/base/constant.dart';
-import 'package:pet_shop/base/widget_utils.dart';
+import 'package:nirvista_e_commerce/base/constant.dart';
+import 'package:nirvista_e_commerce/base/widget_utils.dart';
 
 class CheckOutSlider extends StatefulWidget {
   final double itemSize;

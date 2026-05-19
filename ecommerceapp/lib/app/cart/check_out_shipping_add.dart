@@ -2,15 +2,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
-import 'package:pet_shop/base/checkout_slider.dart';
-import 'package:pet_shop/base/color_data.dart';
-import 'package:pet_shop/base/constant.dart';
-import 'package:pet_shop/base/fetch_pixels.dart';
-import 'package:pet_shop/base/get/cart_contr/shipping_add_controller.dart';
-import 'package:pet_shop/base/get/home_controller.dart';
-import 'package:pet_shop/base/get/storage_controller.dart';
-import 'package:pet_shop/base/widget_utils.dart';
-import 'package:pet_shop/woocommerce/model/customer.dart';
+import 'package:nirvista_e_commerce/base/checkout_slider.dart';
+import 'package:nirvista_e_commerce/base/color_data.dart';
+import 'package:nirvista_e_commerce/base/constant.dart';
+import 'package:nirvista_e_commerce/base/fetch_pixels.dart';
+import 'package:nirvista_e_commerce/base/get/cart_contr/shipping_add_controller.dart';
+import 'package:nirvista_e_commerce/base/get/home_controller.dart';
+import 'package:nirvista_e_commerce/base/get/storage_controller.dart';
+import 'package:nirvista_e_commerce/base/widget_utils.dart';
+import 'package:nirvista_e_commerce/woocommerce/model/customer.dart';
 
 import '../../base/get/route_key.dart';
 import '../../base/get/login_data_controller.dart';

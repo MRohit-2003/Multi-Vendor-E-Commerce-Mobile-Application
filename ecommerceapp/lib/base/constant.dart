@@ -8,10 +8,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:html_unescape/html_unescape.dart';
-import 'package:pet_shop/base/color_data.dart';
+import 'package:nirvista_e_commerce/base/color_data.dart';
 import 'dart:ui' as ui;
 
-import 'package:pet_shop/base/size_config.dart';
+import 'package:nirvista_e_commerce/base/size_config.dart';
 
 import 'enums/symbol_position_enums.dart';
 import 'get/home_controller.dart';

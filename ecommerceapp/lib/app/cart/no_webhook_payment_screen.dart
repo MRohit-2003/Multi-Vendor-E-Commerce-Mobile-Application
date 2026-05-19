@@ -3,8 +3,8 @@
 // import 'package:flutter/material.dart';
 // import 'package:flutter_stripe/flutter_stripe.dart';
 // import 'package:get/get.dart';
-// import 'package:pet_shop/base/constant.dart';
-// import 'package:pet_shop/base/get/payment_controller.dart';
+// import 'package:nirvista_e_commerce/base/constant.dart';
+// import 'package:nirvista_e_commerce/base/get/payment_controller.dart';
 //
 // import '../../base/config.dart';
 // import 'package:http/http.dart' as http;

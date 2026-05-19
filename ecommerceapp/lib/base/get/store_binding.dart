@@ -1,12 +1,12 @@
 import 'package:get/get.dart';
-import 'package:pet_shop/base/get/already_in_cart.dart';
-import 'package:pet_shop/base/get/bottom_selection_controller.dart';
-import 'package:pet_shop/base/get/cart_contr/cart_controller.dart';
-import 'package:pet_shop/base/get/payment_controller.dart';
-import 'package:pet_shop/base/get/product_data.dart';
-import 'package:pet_shop/base/get/register_data_controller.dart';
-import 'package:pet_shop/base/get/search_controller.dart';
-import 'package:pet_shop/base/get/wishlist_controller.dart';
+import 'package:nirvista_e_commerce/base/get/already_in_cart.dart';
+import 'package:nirvista_e_commerce/base/get/bottom_selection_controller.dart';
+import 'package:nirvista_e_commerce/base/get/cart_contr/cart_controller.dart';
+import 'package:nirvista_e_commerce/base/get/payment_controller.dart';
+import 'package:nirvista_e_commerce/base/get/product_data.dart';
+import 'package:nirvista_e_commerce/base/get/register_data_controller.dart';
+import 'package:nirvista_e_commerce/base/get/search_controller.dart';
+import 'package:nirvista_e_commerce/base/get/wishlist_controller.dart';
 
 
 import 'cart_contr/shipping_add_controller.dart';

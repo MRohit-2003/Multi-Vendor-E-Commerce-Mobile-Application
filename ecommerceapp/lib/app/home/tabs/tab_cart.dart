@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:pet_shop/app/cart/cart_comman_widget.dart';
-import 'package:pet_shop/base/color_data.dart';
-import 'package:pet_shop/base/constant.dart';
+import 'package:nirvista_e_commerce/app/cart/cart_comman_widget.dart';
+import 'package:nirvista_e_commerce/base/color_data.dart';
+import 'package:nirvista_e_commerce/base/constant.dart';
 import 'package:get/get.dart';
-import 'package:pet_shop/base/get/cart_contr/cart_controller.dart';
-import 'package:pet_shop/base/widget_utils.dart';
+import 'package:nirvista_e_commerce/base/get/cart_contr/cart_controller.dart';
+import 'package:nirvista_e_commerce/base/widget_utils.dart';
 
 class TabCart extends StatelessWidget {
   const TabCart({Key? key}) : super(key: key);

@@ -1,6 +1,6 @@
 import 'package:get/get.dart';
-import 'package:pet_shop/base/get/product_data.dart';
-import 'package:pet_shop/woocommerce/model/products.dart';
+import 'package:nirvista_e_commerce/base/get/product_data.dart';
+import 'package:nirvista_e_commerce/woocommerce/model/products.dart';
 
 import 'home_controller.dart';
 

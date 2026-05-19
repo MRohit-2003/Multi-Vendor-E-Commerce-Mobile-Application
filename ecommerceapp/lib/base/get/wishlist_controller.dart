@@ -1,8 +1,8 @@
 import 'package:get/get.dart';
-import 'package:pet_shop/services/wishlist_api.dart';
-import 'package:pet_shop/base/color_data.dart';
-import 'package:pet_shop/base/get/login_data_controller.dart';
-import 'package:pet_shop/woocommerce/model/user.dart';
+import 'package:nirvista_e_commerce/services/wishlist_api.dart';
+import 'package:nirvista_e_commerce/base/color_data.dart';
+import 'package:nirvista_e_commerce/base/get/login_data_controller.dart';
+import 'package:nirvista_e_commerce/woocommerce/model/user.dart';
 import 'package:flutter/material.dart';
 
 /// A single source of truth for wishlist state, shared by
@@ -282,12 +282,13 @@ class WishlistController extends GetxController {
   //      null context crashes when called outside a visible scaffold.
   void _snack(String message, {bool isError = false}) {
     Get.snackbar(
-      isError ? "Error" : "Success",
+      "",
       message,
       backgroundColor: isError ? Colors.redAccent : accentColor,
       colorText: Colors.white,
       snackPosition: SnackPosition.BOTTOM,
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
       borderRadius: 10,
       duration: const Duration(seconds: 2),
       isDismissible: true,

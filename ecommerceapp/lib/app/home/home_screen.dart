@@ -3,12 +3,12 @@ import 'package:figma_squircle/figma_squircle.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
-import 'package:pet_shop/app/home/tabs/tab_cart.dart';
-import 'package:pet_shop/app/home/tabs/tab_favourite.dart';
-import 'package:pet_shop/app/home/tabs/tab_home.dart';
-import 'package:pet_shop/app/home/tabs/tab_profile.dart';
-import 'package:pet_shop/app/home/tabs/tab_search.dart';
-import 'package:pet_shop/app/lists/category_screen.dart';
+import 'package:nirvista_e_commerce/app/home/tabs/tab_cart.dart';
+import 'package:nirvista_e_commerce/app/home/tabs/tab_favourite.dart';
+import 'package:nirvista_e_commerce/app/home/tabs/tab_home.dart';
+import 'package:nirvista_e_commerce/app/home/tabs/tab_profile.dart';
+import 'package:nirvista_e_commerce/app/home/tabs/tab_search.dart';
+import 'package:nirvista_e_commerce/app/lists/category_screen.dart';
 
 import '../../base/BottomBar.dart';
 import '../../base/color_data.dart';

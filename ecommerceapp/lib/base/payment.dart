@@ -5,8 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_easyloading/flutter_easyloading.dart';
 import 'package:flutter_paypal/flutter_paypal.dart';
 import 'package:get/get.dart';
-import 'package:pet_shop/app/model/woo_payment_gateway.dart';
-import 'package:pet_shop/woocommerce/model/customer.dart';
+import 'package:nirvista_e_commerce/app/model/woo_payment_gateway.dart';
+import 'package:nirvista_e_commerce/woocommerce/model/customer.dart';
 
 import '../app/model/cart_other_info.dart';
 import '../app/model/model_dummy_selected_add.dart';

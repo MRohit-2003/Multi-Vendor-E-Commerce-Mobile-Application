@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
-// import 'package:pet_shop/base/get/home_controller.dart';
-import 'package:pet_shop/base/get/login_data_controller.dart';
-import 'package:pet_shop/woocommerce/model/user.dart';
+// import 'package:nirvista_e_commerce/base/get/home_controller.dart';
+import 'package:nirvista_e_commerce/base/get/login_data_controller.dart';
+import 'package:nirvista_e_commerce/woocommerce/model/user.dart';
 import '../../base/color_data.dart';
 import '../../base/constant.dart';
 import '../../base/fetch_pixels.dart';

@@ -5,8 +5,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
-import 'package:pet_shop/base/widget_utils.dart';
-import 'package:pet_shop/csc_picker/select_status_model.dart';
+import 'package:nirvista_e_commerce/base/widget_utils.dart';
+import 'package:nirvista_e_commerce/csc_picker/select_status_model.dart';
 
 import '../base/color_data.dart';
 import 'dropdown_with_search.dart';

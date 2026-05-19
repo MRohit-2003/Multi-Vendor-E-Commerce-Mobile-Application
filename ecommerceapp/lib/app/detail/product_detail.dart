@@ -1,23 +1,23 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
-import 'package:pet_shop/base/color_data.dart';
-import 'package:pet_shop/base/constant.dart';
-import 'package:pet_shop/base/fetch_pixels.dart';
-import 'package:pet_shop/base/get/storage_controller.dart';
-import 'package:pet_shop/base/pref_data.dart';
-import 'package:pet_shop/base/widget_utils.dart';
+import 'package:nirvista_e_commerce/base/color_data.dart';
+import 'package:nirvista_e_commerce/base/constant.dart';
+import 'package:nirvista_e_commerce/base/fetch_pixels.dart';
+import 'package:nirvista_e_commerce/base/get/storage_controller.dart';
+import 'package:nirvista_e_commerce/base/pref_data.dart';
+import 'package:nirvista_e_commerce/base/widget_utils.dart';
 import '../../app/model/api_models.dart';
 import '../../base/get/login_data_controller.dart';
 import '../../base/get/route_key.dart';
 import '../../base/get/cart_contr/cart_controller.dart';
 import '../../base/get/cart_contr/shipping_add_controller.dart';
 import '../../services/brand_api.dart';
-import 'package:pet_shop/base/get/wishlist_controller.dart';
-import 'package:pet_shop/base/pref_data.dart';
+import 'package:nirvista_e_commerce/base/get/wishlist_controller.dart';
+import 'package:nirvista_e_commerce/base/pref_data.dart';
 import '../../services/product_api.dart';
-import 'package:pet_shop/app/detail/product_images_carousel.dart';
-import 'package:pet_shop/app/detail/rating_widget.dart';
+import 'package:nirvista_e_commerce/app/detail/product_images_carousel.dart';
+import 'package:nirvista_e_commerce/app/detail/rating_widget.dart';
 import '../../services/review_api.dart';
 
 class ProductDetailScreen extends StatefulWidget {

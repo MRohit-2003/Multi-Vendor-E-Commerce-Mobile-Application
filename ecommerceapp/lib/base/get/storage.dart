@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import 'package:get_storage/get_storage.dart';
-import 'package:pet_shop/woocommerce/model/customer.dart';
+import 'package:nirvista_e_commerce/woocommerce/model/customer.dart';
 
 String keyNightMode = "keyIsNightMode";
 String keyIntroAvailable = "keyIsIntroAvailable";

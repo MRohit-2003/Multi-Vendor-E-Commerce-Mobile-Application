@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:pet_shop/base/get/storage.dart';
+import 'package:nirvista_e_commerce/base/get/storage.dart';
 
 import '../../woocommerce/model/current_currency.dart';
 import '../../woocommerce/model/customer.dart';

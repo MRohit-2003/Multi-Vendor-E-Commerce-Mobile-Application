@@ -1,4 +1,4 @@
-import 'package:pet_shop/woocommerce/model/product_category.dart';
+import 'package:nirvista_e_commerce/woocommerce/model/product_category.dart';
 
 /*
  * BSD 3-Clause License
