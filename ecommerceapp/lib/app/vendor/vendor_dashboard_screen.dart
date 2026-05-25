@@ -160,6 +160,10 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
     }).toList();
   }
 
+  // Guard to prevent _forceLogoutToLogin from being called multiple times
+  // (e.g., from both an API 401 response AND from _loginController.currentUser changing)
+  bool _isSessionExpired = false;
+
   @override
   void initState() {
     super.initState();
@@ -179,7 +183,8 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
 
   Future<void> _loadInitial() async {
     if (_token.isEmpty) {
-      _snack('Missing token. Please login again.', true);
+      // No token at all — force back to login immediately
+      _forceLogoutToLogin(reason: 'Please log in to access the vendor dashboard.');
       return;
     }
     setState(() => _isBusy = true);
@@ -207,26 +212,71 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
   
   /// Checks if API response indicates invalid/expired token and redirects to login if so
   bool _checkTokenValidity(Map<String, dynamic> response) {
+    // Only treat HTTP 401 (Unauthorized) and 403 (Forbidden) as session expiry.
+    // Do NOT match on message strings — they are too broad and match
+    // legitimate errors like "Invalid product data" or "Token added successfully".
     final statusCode = response['statusCode'];
-    final message = response['message']?.toString().toLowerCase() ?? '';
-    
-    // Check for 401 Unauthorized or token-related error messages
-    if (statusCode == 401 || 
-        message.contains('unauthorized') || 
-        message.contains('token') || 
-        message.contains('expired') ||
-        message.contains('invalid')) {
+    if (statusCode == 401 || statusCode == 403) {
       _handleInvalidToken();
       return false;
     }
     return true;
   }
 
-  /// Handles invalid token by logging out and redirecting to login screen
+  /// Clears the entire navigation stack and sends the user to the login screen.
+  /// Used for session expiry and manual logout — ensures the vendor screen
+  /// cannot be reached again via the back button.
+  void _forceLogoutToLogin({String reason = 'Session expired. Please log in again.'}) {
+    // Guard: only run once — prevents re-entrant calls if multiple API responses
+    // or listeners fire simultaneously
+    if (_isSessionExpired) return;
+    _isSessionExpired = true;
+
+    _loginController.logout();
+    try {
+      if (Get.isRegistered<BottomItemSelectionController>()) {
+        Get.find<BottomItemSelectionController>().changePos(0);
+      }
+    } catch (e) {
+      debugPrint('BottomItemSelectionController not found: $e');
+    }
+    // Show snackbar BEFORE navigation so it displays on the login screen
+    Get.snackbar(
+      '',
+      '',
+      titleText: const SizedBox.shrink(),
+      messageText: Row(
+        children: [
+          const Icon(Icons.lock_outline_rounded, color: Colors.white, size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              reason,
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w500,
+                fontSize: 13,
+              ),
+            ),
+          ),
+        ],
+      ),
+      backgroundColor: const Color(0xFFEF4444),
+      snackPosition: SnackPosition.BOTTOM,
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      borderRadius: 12,
+      duration: const Duration(seconds: 3),
+      isDismissible: true,
+    );
+    // offAllNamed clears the entire navigation stack — vendor is NOT reachable via back button
+    Get.offAllNamed(loginRoute);
+  }
+
+  /// Handles invalid/expired token detected from an API response.
   void _handleInvalidToken() {
     debugPrint('[Auth] Invalid token detected. Redirecting to login...');
-    _snack('Session expired. Please log in again.', true);
-    _logout();
+    _forceLogoutToLogin();
   }
 
   // ── API wrappers ─────────────────────────────────────────────────────────
@@ -537,17 +587,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
     if (mounted) setState(() {});
   }, loader: loader);
 
-  void _logout() {
-    _loginController.logout();
-    try {
-      if (Get.isRegistered<BottomItemSelectionController>()) {
-        Get.find<BottomItemSelectionController>().changePos(0);
-      }
-    } catch (e) {
-      debugPrint('BottomItemSelectionController not found: $e');
-    }
-    Constant.sendToNext(context, loginRoute);
-  }
+  void _logout() => _forceLogoutToLogin(reason: 'You have been logged out.');
 
   // ─────────────────────────────────────────────────────────────────────────
   //  SNACKBAR

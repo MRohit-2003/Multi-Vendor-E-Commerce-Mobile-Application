@@ -158,7 +158,6 @@ class ProductApiService {
   }
 
   // Search Products with filters
-  // Hits: GET /api/products/search?keyword=&categoryId=&brandId=&minPrice=&maxPrice=&minRating=&color=&size=&material=&sort=
   static Future<Map<String, dynamic>> searchProducts(
       Map<String, dynamic> queryParams) async {
     try {
@@ -171,54 +170,34 @@ class ProductApiService {
         }
       });
 
-      // Try the primary search endpoint first
+      // Point to the dedicated search endpoint which properly handles
+      // comma-separated categoryId, brandId, color, size, material filters
       var uri = Uri.parse('$baseUrl/api/products/search')
           .replace(queryParameters: flatParams);
       
-      print('=== SEARCH ATTEMPT 1 (/search) ===');
+      print('=== EXECUTING SEARCH & FILTER ===');
       print('URL: $uri');
       
       var response = await http.get(uri);
       
-      // DEBUG: Log focused first-result data
-      if (response.statusCode == 200) {
-        final decoded = jsonDecode(response.body);
-        final results = decoded['data'] ?? decoded['products'] ?? decoded['results'];
-        if (results is List && results.isNotEmpty) {
-          print('=== SEARCH RESULT PREVIEW (FIRST ITEM) ===');
-          print(jsonEncode(results.first));
-        } else {
-          print('=== SEARCH RESPONSE BODY ===');
-          print(response.body);
-        }
-      }
-      // as many backends use the same endpoint for listing and filtering.
-      bool useFallback = false;
-      if (response.statusCode != 200) {
-        useFallback = true;
-      } else {
-        final data = jsonDecode(response.body);
-        final results = data['data'] ?? data['products'] ?? data['results'];
-        if (results == null || (results is List && results.isEmpty)) {
-            useFallback = true;
-        }
-      }
-
-      if (useFallback) {
-        print('=== SEARCH ATTEMPT 2 (/products fallback) ===');
-        uri = Uri.parse('$baseUrl/api/products').replace(queryParameters: flatParams);
-        print('URL: $uri');
-        response = await http.get(uri);
-      }
-
       if (response.statusCode == 200) {
         final decodedResponse = jsonDecode(response.body);
         
+        // /api/products/search returns { success, data: [...], message }
+        // where data is directly the products array (not nested)
         dynamic results;
         if (decodedResponse is List) {
           results = decodedResponse;
         } else if (decodedResponse is Map) {
-          results = decodedResponse['data'] ?? decodedResponse['products'] ?? decodedResponse['results'] ?? decodedResponse;
+          final inner = decodedResponse['data'];
+          if (inner is List) {
+            results = inner;
+          } else if (inner is Map) {
+            // getAllProducts wraps as { products: [], total: N }
+            results = inner['products'] ?? inner['results'] ?? inner;
+          } else {
+            results = decodedResponse['products'] ?? decodedResponse['results'] ?? [];
+          }
         }
 
         return {

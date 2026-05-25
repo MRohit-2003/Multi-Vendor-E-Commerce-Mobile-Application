@@ -2,9 +2,10 @@ import { Op, Sequelize } from "sequelize";
 import User from "../models/userModel.js";
 import Product from "../models/productModel.js";
 import ProductVariant from "../models/variantModel.js";
+import Category from "../models/categoryModel.js";
 import Tag from "../models/tagModel.js";
-import Review from "../models/reviewModel.js"; 
-import { created, notFound, serverError, success, badRequest } from "../utils/responseMessages.js"; 
+import Review from "../models/reviewModel.js";
+import { created, notFound, serverError, success, badRequest } from "../utils/responseMessages.js";
 import { v2 as cloudinary } from 'cloudinary';
 
 cloudinary.config({
@@ -22,7 +23,7 @@ const uploadMedia = async (mediaArray) => {
         } else {
             try {
                 const result = await cloudinary.uploader.upload(file, {
-                    resource_type: "auto", 
+                    resource_type: "auto",
                     folder: "ecommerce_media"
                 });
                 uploadedUrls.push(result.secure_url);
@@ -40,10 +41,10 @@ const variantInclude = {
     model: ProductVariant,
     as: "variants",
     attributes: [
-        "id", "variantName", "price", "size", "color", 
+        "id", "variantName", "price", "size", "color",
         "discountPrice", "images", "status", "stock", "reservedStock", "availableStock", "approvalStatus"
     ],
-    where: { approvalStatus: 'approved' }, 
+    where: { approvalStatus: 'approved' },
     required: false
 };
 
@@ -55,7 +56,7 @@ const tagInclude = {
 };
 
 // --- Helper to build separated filter objects ---
-function buildFilters(query, isAdmin=false) {
+function buildFilters(query, isAdmin = false) {
     const productFilter = {};
     const variantFilter = {};
 
@@ -116,9 +117,10 @@ export const createProduct = async (req, res) => {
                 return { ...v, approvalStatus: 'pending' };
             }));
         }
-        const product = await Product.create(req.body, {
-            include: [{ model: ProductVariant, as: 'variants' }]
-        });
+        const product = await Product.create(
+            { ...req.body, listingStatus: req.body.listingStatus || 'active' },
+            { include: [{ model: ProductVariant, as: 'variants' }] }
+        );
         if (req.body.tagIds && req.body.tagIds.length > 0) {
             await product.setTags(req.body.tagIds);
         }
@@ -173,7 +175,7 @@ export const updateVariant = async (req, res) => {
 // --- Admin: Approve or reject a variant ---
 export const adminApproveVariant = async (req, res) => {
     try {
-        const { approve } = req.body; 
+        const { approve } = req.body;
         const variant = await ProductVariant.findByPk(req.params.variantId);
         if (!variant) return notFound(res, "Variant not found");
 
@@ -298,23 +300,175 @@ export const deleteProduct = async (req, res) => {
 // --- Search products ---
 export const searchProducts = async (req, res) => {
     try {
-        const { search } = req.query;
-        const products = await Product.findAll({
-            where: {
+        const { search, categoryId, brandId, minPrice, maxPrice, minRating, color, size, material, sort } = req.query;
+
+        // Build product-level filters — only show active or legacy (null status) listings
+        const listingStatusFilter = {
+            [Op.or]: [
+                { listingStatus: 'active' },
+                { listingStatus: null }
+            ]
+        };
+        const productWhere = { [Op.and]: [listingStatusFilter] };
+
+        if (search) {
+            productWhere[Op.and].push({
                 [Op.or]: [
                     { title: { [Op.iLike]: `%${search}%` } },
                     { description: { [Op.iLike]: `%${search}%` } }
                 ]
-            },
-            include: [{ ...variantInclude, where: { approvalStatus: 'approved' } }, tagInclude],
-            limit: 30
+            });
+        }
+
+        // Handle category filter — expand to include all subcategories
+        // So selecting "Electronics" also fetches products in "Phones", "Laptops", etc.
+        if (categoryId) {
+            const selectedIds = Array.isArray(categoryId)
+                ? categoryId
+                : categoryId.split(',').map(id => id.trim()).filter(Boolean);
+
+            if (selectedIds.length > 0) {
+                // Fetch ALL categories from DB (flat list)
+                const allCategories = await Category.findAll({ raw: true, attributes: ['id', 'parentId'] });
+
+                // Recursively collect all descendant IDs for each selected category
+                const expandIds = (rootIds) => {
+                    const result = new Set(rootIds);
+                    const queue = [...rootIds];
+                    while (queue.length > 0) {
+                        const current = queue.shift();
+                        const children = allCategories.filter(c => c.parentId === current);
+                        children.forEach(child => {
+                            if (!result.has(child.id)) {
+                                result.add(child.id);
+                                queue.push(child.id);
+                            }
+                        });
+                    }
+                    return [...result];
+                };
+
+                const expandedCatIds = expandIds(selectedIds);
+                productWhere.categoryId = { [Op.in]: expandedCatIds };
+            }
+        }
+
+        // Handle brand filter (can be comma-separated string)
+        if (brandId) {
+            const bIds = Array.isArray(brandId) ? brandId : brandId.split(',').filter(id => id.trim());
+            if (bIds.length > 0) {
+                productWhere.brandId = { [Op.in]: bIds };
+            }
+        }
+
+        // Handle material filter (can be comma-separated string)
+        if (material) {
+            const materials = Array.isArray(material) ? material : material.split(',').filter(m => m.trim());
+            if (materials.length > 0) {
+                productWhere.material = { [Op.in]: materials };
+            }
+        }
+
+        // Handle rating filter
+        if (minRating) {
+            productWhere.rating = { [Op.gte]: Number(minRating) };
+        }
+
+        // Build variant-level filters — always require at least one approved variant
+        const variantWhereFinal = { approvalStatus: 'approved' };
+
+        if (minPrice || maxPrice) {
+            const min = minPrice ? parseFloat(minPrice) : null;
+            const max = maxPrice ? parseFloat(maxPrice) : null;
+
+            // Match if EITHER the base price OR the discount price falls in range.
+            // This ensures ₹3999 discounted products are found when filtering ₹2000-₹4000,
+            // even if their original price (stored in `price`) is ₹5999.
+            const priceConditions = [];
+
+            if (min !== null && max !== null) {
+                priceConditions.push(
+                    { price: { [Op.between]: [min, max] } },
+                    { [Op.and]: [
+                        { discountPrice: { [Op.ne]: null } },
+                        { discountPrice: { [Op.between]: [min, max] } }
+                    ]}
+                );
+            } else if (min !== null) {
+                priceConditions.push(
+                    { price: { [Op.gte]: min } },
+                    { [Op.and]: [
+                        { discountPrice: { [Op.ne]: null } },
+                        { discountPrice: { [Op.gte]: min } }
+                    ]}
+                );
+            } else if (max !== null) {
+                priceConditions.push(
+                    { price: { [Op.lte]: max } },
+                    { [Op.and]: [
+                        { discountPrice: { [Op.ne]: null } },
+                        { discountPrice: { [Op.lte]: max } }
+                    ]}
+                );
+            }
+
+            if (priceConditions.length > 0) {
+                variantWhereFinal[Op.or] = priceConditions;
+            }
+        }
+        if (color) {
+            const colors = Array.isArray(color) ? color : color.split(',').filter(c => c.trim());
+            if (colors.length > 0) variantWhereFinal.color = { [Op.in]: colors };
+        }
+        if (size) {
+            const sizes = Array.isArray(size) ? size : size.split(',').filter(s => s.trim());
+            if (sizes.length > 0) variantWhereFinal.size = { [Op.in]: sizes };
+        }
+
+        // Build sort order
+        let order = [['createdAt', 'DESC']];
+        if (sort) {
+            switch (sort) {
+                case 'price_asc':
+                    order = [[{ model: ProductVariant, as: 'variants' }, 'price', 'ASC']];
+                    break;
+                case 'price_desc':
+                    order = [[{ model: ProductVariant, as: 'variants' }, 'price', 'DESC']];
+                    break;
+                case 'rating_desc':
+                    order = [['rating', 'DESC']];
+                    break;
+                case 'discount_desc':
+                    order = [[{ model: ProductVariant, as: 'variants' }, 'discountPrice', 'DESC']];
+                    break;
+                default:
+                    order = [['createdAt', 'DESC']];
+            }
+        }
+
+        const products = await Product.findAll({
+            where: productWhere,
+            include: [
+                {
+                    model: ProductVariant,
+                    as: 'variants',
+                    attributes: ['id', 'variantName', 'price', 'size', 'color', 'discountPrice', 'images', 'status', 'stock', 'reservedStock', 'availableStock', 'approvalStatus'],
+                    where: variantWhereFinal,
+                    required: true  // Only return products with at least one matching approved variant
+                },
+                tagInclude
+            ],
+            order: order,
+            limit: 30,
+            subQuery: false
         });
+
         success(res, products, "Search results fetched successfully");
     } catch (error) {
+        console.error('Search error:', error);
         serverError(res, "Search Failed");
     }
 };
-
 // --- Get New Arrivals ---
 export const getNewArrivals = async (req, res) => {
     try {
@@ -459,7 +613,7 @@ export const addReview = async (req, res) => {
     try {
         const { id: productId } = req.params;
         const userId = req.user.id;
-        
+
         // ✅ FIXED: Using let to allow media array reassignment
         let { headline, comment, rating, media } = req.body;
 
@@ -470,7 +624,7 @@ export const addReview = async (req, res) => {
         if (media && Array.isArray(media)) {
             media = await uploadMedia(media);
         }
-        
+
         const product = await Product.findByPk(productId);
         if (!product) return notFound(res, "Product not found");
 
@@ -481,7 +635,7 @@ export const addReview = async (req, res) => {
             comment,
             rating,
             media: media || [],
-            status: 'pending'   
+            status: 'pending'
         });
 
         created(res, review, "Review submitted successfully and is pending admin approval.");
@@ -516,7 +670,7 @@ export const updateReviewStatus = async (req, res) => {
             const avgRating = approvedReviews.length > 0 ? (totalRating / approvedReviews.length).toFixed(1) : 0;
 
             await Product.update(
-                { rating: avgRating }, 
+                { rating: avgRating },
                 { where: { id: review.productId } }
             );
         }
