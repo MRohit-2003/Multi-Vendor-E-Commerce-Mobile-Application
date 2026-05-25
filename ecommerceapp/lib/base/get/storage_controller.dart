@@ -1,5 +1,5 @@
 import 'package:get/get.dart';
-import 'package:pet_shop/app/model/model_dummy_selected_add.dart';
+import 'package:nirvista_e_commerce/app/model/model_dummy_selected_add.dart';
 
 import '../../app/model/woo_payment_gateway.dart';
 import '../../woocommerce/model/cart_item.dart';

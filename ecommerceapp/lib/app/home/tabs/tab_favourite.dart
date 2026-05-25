@@ -1,17 +1,18 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
-import 'package:pet_shop/base/color_data.dart';
-import 'package:pet_shop/base/constant.dart';
-import 'package:pet_shop/base/get/bottom_selection_controller.dart';
-import 'package:pet_shop/base/widget_utils.dart';
+import 'package:nirvista_e_commerce/base/color_data.dart';
+import 'package:nirvista_e_commerce/base/constant.dart';
+import 'package:nirvista_e_commerce/base/get/bottom_selection_controller.dart';
+import 'package:nirvista_e_commerce/base/widget_utils.dart';
 import '../../../base/fetch_pixels.dart';
-import 'package:pet_shop/services/wishlist_api.dart';
-import 'package:pet_shop/base/get/wishlist_controller.dart';
-import 'package:pet_shop/base/get/storage_controller.dart';
-import 'package:pet_shop/app/model/api_models.dart';
-import 'package:pet_shop/base/get/route_key.dart';
+import 'package:nirvista_e_commerce/services/wishlist_api.dart';
+import 'package:nirvista_e_commerce/base/get/wishlist_controller.dart';
+import 'package:nirvista_e_commerce/base/get/storage_controller.dart';
+import 'package:nirvista_e_commerce/app/model/api_models.dart';
+import 'package:nirvista_e_commerce/base/get/route_key.dart';
 
 class TabFavourite extends StatelessWidget {
   const TabFavourite({Key? key}) : super(key: key);
@@ -33,7 +34,10 @@ class TabFavourite extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: getScaffoldColor(context),
-      body: SafeArea(
+      body: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.light.copyWith(
+          statusBarColor: Colors.transparent,
+        ),
         child: Obx(() {
           final isLoading = wishlistController.isLoading.value;
           final hasError = wishlistController.hasError.value;
@@ -77,7 +81,7 @@ class TabFavourite extends StatelessWidget {
           end: Alignment.bottomRight,
         ),
       ),
-      padding: EdgeInsets.symmetric(horizontal: margin, vertical: 16.h),
+      padding: EdgeInsets.fromLTRB(margin, 16.h + MediaQuery.of(context).padding.top, margin, 16.h),
       child: Row(
         children: [
           Expanded(

@@ -2,18 +2,17 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
-import 'package:pet_shop/base/color_data.dart';
-import 'package:pet_shop/base/constant.dart';
-import 'package:pet_shop/base/fetch_pixels.dart';
-import 'package:pet_shop/base/get/route_key.dart';
-import 'package:pet_shop/base/get/storage_controller.dart';
-import 'package:pet_shop/base/widget_utils.dart';
+import 'package:nirvista_e_commerce/base/color_data.dart';
+import 'package:nirvista_e_commerce/base/constant.dart';
+import 'package:nirvista_e_commerce/base/fetch_pixels.dart';
+import 'package:nirvista_e_commerce/base/get/route_key.dart';
+import 'package:nirvista_e_commerce/base/get/storage_controller.dart';
+import 'package:nirvista_e_commerce/base/widget_utils.dart';
 import '../../app/model/api_models.dart';
 import '../../../services/product_api.dart';
 import '../../../services/category_api.dart';
 import '../../../services/brand_api.dart';
-import '../../../services/enrichment_service.dart';
-import 'package:pet_shop/base/get/wishlist_controller.dart';
+import 'package:nirvista_e_commerce/base/get/wishlist_controller.dart';
 
 class CategoryProductsPage extends StatefulWidget {
   const CategoryProductsPage({Key? key}) : super(key: key);
@@ -107,9 +106,6 @@ class _CategoryProductsPageState extends State<CategoryProductsPage> {
         productsList = data['products'];
       }
       var prods = productsList.map((e) => ProductModel.fromJson(e)).toList();
-      
-      // Enrich with missing variants using the background enrichment service
-      await EnrichmentService.enrichProducts(prods);
 
       // Strict cleanup: Remove products that have no approved variants available
       prods.removeWhere((p) => p.variants.isEmpty);

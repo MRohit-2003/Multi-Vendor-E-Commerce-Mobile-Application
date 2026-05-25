@@ -1,5 +1,5 @@
 
-import 'package:pet_shop/woocommerce/model/product_variation.dart';
+import 'package:nirvista_e_commerce/woocommerce/model/product_variation.dart';
 
 class CartOtherInfo {
   int? variationId;

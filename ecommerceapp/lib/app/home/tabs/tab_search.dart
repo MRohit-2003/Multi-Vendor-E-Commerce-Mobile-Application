@@ -4,17 +4,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:pet_shop/base/color_data.dart';
-import 'package:pet_shop/base/constant.dart';
-import 'package:pet_shop/base/fetch_pixels.dart';
-import 'package:pet_shop/base/get/route_key.dart';
-import 'package:pet_shop/base/get/storage_controller.dart';
-import 'package:pet_shop/base/widget_utils.dart';
-import 'package:pet_shop/services/product_api.dart';
-import 'package:pet_shop/services/brand_api.dart';
-import 'package:pet_shop/services/category_api.dart';
-import 'package:pet_shop/services/enrichment_service.dart';
-import 'package:pet_shop/app/model/api_models.dart';
+import 'package:nirvista_e_commerce/base/color_data.dart';
+import 'package:nirvista_e_commerce/base/constant.dart';
+import 'package:nirvista_e_commerce/base/fetch_pixels.dart';
+import 'package:nirvista_e_commerce/base/get/route_key.dart';
+import 'package:nirvista_e_commerce/base/get/storage_controller.dart';
+import 'package:nirvista_e_commerce/base/widget_utils.dart';
+import 'package:nirvista_e_commerce/services/product_api.dart';
+import 'package:nirvista_e_commerce/services/brand_api.dart';
+import 'package:nirvista_e_commerce/services/category_api.dart';
+import 'package:nirvista_e_commerce/app/model/api_models.dart';
 
 // ─────────────────────────────────────────────
 //  Filter Model
@@ -28,7 +27,7 @@ class SearchFilters {
   double? minPrice;
   double? maxPrice;
   double? minRating;
-  String sort; // newest | price_asc | price_desc | rating_desc | discount_desc
+  String sort;
 
   SearchFilters({
     this.categoryIds = const [],
@@ -72,13 +71,26 @@ class SearchFilters {
   Map<String, dynamic> toQueryParams(String keyword) {
     final params = <String, dynamic>{};
     if (keyword.isNotEmpty) {
-      params['keyword'] = keyword;
+      params['search'] = keyword; // FIXED: Using 'search' instead of 'keyword'
     }
-    if (categoryIds.isNotEmpty) params['categoryId'] = categoryIds;
-    if (brandIds.isNotEmpty) params['brandId'] = brandIds;
-    if (materials.isNotEmpty) params['material'] = materials;
-    if (colors.isNotEmpty) params['color'] = colors;
-    if (sizes.isNotEmpty) params['size'] = sizes;
+    
+    // FIXED: Convert arrays to comma-separated strings for API compatibility
+    if (categoryIds.isNotEmpty) {
+      params['categoryId'] = categoryIds.join(',');
+    }
+    if (brandIds.isNotEmpty) {
+      params['brandId'] = brandIds.join(',');
+    }
+    if (materials.isNotEmpty) {
+      params['material'] = materials.join(',');
+    }
+    if (colors.isNotEmpty) {
+      params['color'] = colors.join(',');
+    }
+    if (sizes.isNotEmpty) {
+      params['size'] = sizes.join(',');
+    }
+    
     if (minPrice != null) params['minPrice'] = minPrice.toString();
     if (maxPrice != null) params['maxPrice'] = maxPrice.toString();
     if (minRating != null) params['minRating'] = minRating.toString();
@@ -123,8 +135,8 @@ class _TabSearchState extends State<TabSearch> {
   bool _hasSearched = false;
   String? _errorMessage;
 
-  // For filter bottom sheet
-  List<CategoryModel> _categories = [];
+  List<CategoryModel> _categories = [];     // flat list (all levels)
+  List<CategoryModel> _categoryTree = [];   // top-level parents only (for filter sheet)
   List<BrandModel> _brands = [];
 
   @override
@@ -142,32 +154,62 @@ class _TabSearchState extends State<TabSearch> {
     super.dispose();
   }
 
+  /// Recursively flatten a nested category tree into a flat list.
+  List<CategoryModel> _flattenCategories(List<CategoryModel> tree) {
+    final flat = <CategoryModel>[];
+    for (final cat in tree) {
+      flat.add(cat);
+      if (cat.children.isNotEmpty) {
+        flat.addAll(_flattenCategories(cat.children));
+      }
+    }
+    return flat;
+  }
+
   Future<void> _loadFilterOptions() async {
     try {
+      print('=== LOADING FILTER OPTIONS ===');
       final catRes = await CategoryApiService.getAllCategories();
       final brandRes = await BrandApiService.getAllBrands();
+      print('catRes success: ${catRes['success']}');
+      print('brandRes success: ${brandRes['success']}');
       if (mounted) {
         setState(() {
-          if (catRes['success'] == true) {
-            _categories = (catRes['data'] as List)
+          if (catRes['success'] == true && catRes['data'] != null) {
+            // Parse the nested tree
+            final tree = (catRes['data'] as List)
                 .map((e) => CategoryModel.fromJson(e))
                 .toList();
+            _categoryTree = tree;                        // top-level parents for filter sheet
+            _categories = _flattenCategories(tree);      // full flat list
+            print('Loaded ${_categoryTree.length} top-level categories, ${_categories.length} total (flat)');
+          } else {
+            print('Category load failed: ${catRes['message']}');
           }
-          if (brandRes['success'] == true) {
+          if (brandRes['success'] == true && brandRes['data'] != null) {
             _brands = (brandRes['data'] as List)
                 .map((e) => BrandModel.fromJson(e))
                 .toList();
+            print('Loaded ${_brands.length} brands');
+          } else {
+            print('Brand load failed: ${brandRes['message']}');
           }
         });
       }
-    } catch (_) {}
+    } catch (e, stack) {
+      print('=== FILTER OPTIONS ERROR ===');
+      print(e);
+      print(stack);
+    }
   }
+
 
   void _onSearchChanged(String value) {
     if (_debounce?.isActive ?? false) _debounce!.cancel();
     _debounce = Timer(const Duration(milliseconds: 500), () {
       _currentKeyword = value.trim();
-      if (_currentKeyword.isNotEmpty) {
+      if (_currentKeyword.isNotEmpty || _filters.hasActiveFilters) {
+        // Search if there's a keyword OR active filters
         _performSearch();
       } else {
         setState(() {
@@ -179,7 +221,8 @@ class _TabSearchState extends State<TabSearch> {
   }
 
   Future<void> _performSearch() async {
-    if (_currentKeyword.isEmpty) return;
+    // Allow filter-only searches (no keyword required)
+    if (_currentKeyword.isEmpty && !_filters.hasActiveFilters) return;
     setState(() {
       _isLoading = true;
       _hasSearched = true;
@@ -188,7 +231,25 @@ class _TabSearchState extends State<TabSearch> {
 
     try {
       final queryParams = _filters.toQueryParams(_currentKeyword);
+      print('=== SEARCH PARAMS ===');
+      print('queryParams: $queryParams');
+
       final res = await ProductApiService.searchProducts(queryParams);
+      print('=== SEARCH RESPONSE ===');
+      print('success: ${res['success']}');
+      print('message: ${res['message']}');
+      print('data type: ${res['data']?.runtimeType}');
+      if (res['data'] is List) {
+        print('data length: ${(res['data'] as List).length}');
+        if ((res['data'] as List).isNotEmpty) {
+          print('first item keys: ${(res['data'] as List).first?.keys?.toList()}');
+          print('first item listingStatus: ${(res['data'] as List).first?['listingStatus']}');
+          print('first item variants count: ${((res['data'] as List).first?['variants'] as List?)?.length ?? 0}');
+        }
+      } else {
+        print('raw data: ${res['data']}');
+      }
+
       if (!mounted) return;
 
       if (res['success'] == true) {
@@ -207,43 +268,67 @@ class _TabSearchState extends State<TabSearch> {
           }
         }
 
-        debugPrint('[TabSearch] Raw product count from API: ${productList.length}');
+        print('productList before filtering: ${productList.length}');
 
-        // Only exclude products explicitly marked inactive or rejected.
-        // Missing/null fields are treated as approved — the search API already
-        // returns only visible listings on most backends.
         productList.removeWhere((e) {
           final status   = (e['listingStatus']  ?? '').toString().toLowerCase();
           final approval = (e['approvalStatus'] ?? '').toString().toLowerCase();
-          final statusBad   = status.isNotEmpty   && status   != 'active';
+          final statusBad   = status.isNotEmpty && status != 'active';
           final approvalBad = approval.isNotEmpty && approval != 'approved';
+          if (statusBad || approvalBad) {
+            print('Removed product: title=${e['title']}, listingStatus=$status, approvalStatus=$approval');
+          }
           return statusBad || approvalBad;
         });
 
-        debugPrint('[TabSearch] After status filter: ${productList.length}');
+        print('productList after status filter: ${productList.length}');
+
+        productList = productList.map((e) {
+          if (e is Map<String, dynamic>) {
+            double toDouble(dynamic val) {
+              if (val == null) return 0.0;
+              if (val is double) return val;
+              if (val is int) return val.toDouble();
+              if (val is String) {
+                try { return double.parse(val); } catch (_) { return 0.0; }
+              }
+              return 0.0;
+            }
+
+            e['title'] ??= '';
+            e['brandName'] ??= '';
+
+            if (e['variants'] != null && e['variants'] is List && e['variants'].isNotEmpty) {
+              final variant = e['variants'][0];
+              if (toDouble(e['basePrice']) == 0 && variant['price'] != null) {
+                e['basePrice'] = variant['price'];
+              }
+              if (toDouble(e['originalPrice']) == 0 && variant['price'] != null) {
+                e['originalPrice'] = variant['price'];
+              }
+              if (toDouble(e['salePrice']) == 0) {
+                e['salePrice'] = variant['discountPrice'] ?? variant['price'] ?? 0;
+              }
+              if (variant['images'] != null && variant['images'] is List && variant['images'].isNotEmpty) {
+                e['images'] ??= variant['images'];
+                e['thumbnail'] ??= variant['images'][0];
+                e['imageUrl'] ??= variant['images'][0];
+              }
+            }
+          }
+          return e;
+        }).toList();
 
         final List<ProductModel> parsedResults =
             productList.map((e) => ProductModel.fromJson(e as Map<String, dynamic>)).toList();
 
-        await EnrichmentService.enrichProducts(parsedResults);
+        print('parsedResults before final filter: ${parsedResults.length}');
 
-        // Only strip completely empty placeholder entries.
         parsedResults.removeWhere(
           (p) => p.title.isEmpty && p.originalPrice <= 0 && p.imageUrl.isEmpty,
         );
 
-        // Client-side keyword filter — ensures only matching products are shown
-        // even if the API returns a broader result set.
-        if (_currentKeyword.isNotEmpty) {
-          final kw = _currentKeyword.toLowerCase();
-          parsedResults.removeWhere((p) {
-            final title = p.title.toLowerCase();
-            final brand = p.brandName.toLowerCase();
-            return !title.contains(kw) && !brand.contains(kw);
-          });
-        }
-
-        debugPrint('[TabSearch] Final results after enrichment: ${parsedResults.length}');
+        print('parsedResults final: ${parsedResults.length}');
 
         if (mounted) {
           setState(() {
@@ -278,13 +363,15 @@ class _TabSearchState extends State<TabSearch> {
       backgroundColor: Colors.transparent,
       builder: (_) => _FilterBottomSheet(
         currentFilters: _filters,
-        categories: _categories,
+        categoryTree: _categoryTree,   // pass the tree (parents + their children)
         brands: _brands,
       ),
     );
     if (result != null) {
       setState(() => _filters = result);
-      if (_currentKeyword.isNotEmpty) _performSearch();
+      // Always run search after applying filters — even with no keyword,
+      // category/price/brand filters should fetch matching products
+      _performSearch();
     }
   }
 
@@ -307,9 +394,7 @@ class _TabSearchState extends State<TabSearch> {
       appBar: _buildAppBar(context, margin),
       body: Column(
         children: [
-          // Filter + sort bar
           if (_hasSearched) _buildFilterBar(context, margin),
-          // Results
           Expanded(
             child: _buildBody(context, margin),
           ),
@@ -415,7 +500,6 @@ class _TabSearchState extends State<TabSearch> {
       padding: EdgeInsets.symmetric(horizontal: margin, vertical: 10.h),
       child: Row(
         children: [
-          // Result count
           Expanded(
             child: getCustomFont(
               _isLoading
@@ -427,7 +511,6 @@ class _TabSearchState extends State<TabSearch> {
               fontWeight: FontWeight.w500,
             ),
           ),
-          // Filter button
           GestureDetector(
             onTap: _openFilterSheet,
             child: Container(
@@ -636,7 +719,6 @@ class _TabSearchState extends State<TabSearch> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Image
             Expanded(
               child: Container(
                 width: double.infinity,
@@ -727,12 +809,12 @@ class _TabSearchState extends State<TabSearch> {
 // ─────────────────────────────────────────────
 class _FilterBottomSheet extends StatefulWidget {
   final SearchFilters currentFilters;
-  final List<CategoryModel> categories;
+  final List<CategoryModel> categoryTree;   // top-level parents with children
   final List<BrandModel> brands;
 
   const _FilterBottomSheet({
     required this.currentFilters,
-    required this.categories,
+    required this.categoryTree,
     required this.brands,
   });
 
@@ -743,7 +825,6 @@ class _FilterBottomSheet extends StatefulWidget {
 class _FilterBottomSheetState extends State<_FilterBottomSheet> {
   late SearchFilters _tempFilters;
 
-  // Static options (expand these from API if available)
   final List<String> _availableColors = [
     'Red', 'Blue', 'Green', 'Black', 'White', 'Yellow', 'Pink', 'Grey',
   ];
@@ -808,7 +889,6 @@ class _FilterBottomSheetState extends State<_FilterBottomSheet> {
           ),
           child: Column(
             children: [
-              // Handle
               Container(
                 margin: EdgeInsets.only(top: 12.h),
                 width: 40.w,
@@ -818,7 +898,6 @@ class _FilterBottomSheetState extends State<_FilterBottomSheet> {
                   borderRadius: BorderRadius.circular(2.h),
                 ),
               ),
-              // Header
               Padding(
                 padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 14.h),
                 child: Row(
@@ -842,13 +921,11 @@ class _FilterBottomSheetState extends State<_FilterBottomSheet> {
                 ),
               ),
               Divider(color: dividerColor, height: 1),
-              // Scrollable filters
               Expanded(
                 child: ListView(
                   controller: scrollController,
                   padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 16.h),
                   children: [
-                    // Sort
                     _sectionTitle(context, 'Sort By'),
                     SizedBox(height: 10.h),
                     Wrap(
@@ -868,7 +945,6 @@ class _FilterBottomSheetState extends State<_FilterBottomSheet> {
 
                     SizedBox(height: 20.h),
 
-                    // Price Range
                     _sectionTitle(context, 'Price Range'),
                     SizedBox(height: 10.h),
                     Row(
@@ -887,7 +963,6 @@ class _FilterBottomSheetState extends State<_FilterBottomSheet> {
 
                     SizedBox(height: 20.h),
 
-                    // Minimum Rating
                     _sectionTitle(context, 'Minimum Rating'),
                     SizedBox(height: 10.h),
                     Wrap(
@@ -908,30 +983,79 @@ class _FilterBottomSheetState extends State<_FilterBottomSheet> {
                       }).toList(),
                     ),
 
-                    if (widget.categories.isNotEmpty) ...[
+                    // ── Category (parents only) ──────────────────────────────
+                    if (widget.categoryTree.isNotEmpty) ...[
                       SizedBox(height: 20.h),
                       _sectionTitle(context, 'Category'),
                       SizedBox(height: 10.h),
                       Wrap(
                         spacing: 10.w,
                         runSpacing: 8.h,
-                        children: widget.categories.map((cat) {
-                          final isSelected =
-                              _tempFilters.categoryIds.contains(cat.id);
+                        children: widget.categoryTree.map((cat) {
+                          final isSelected = _tempFilters.categoryIds.contains(cat.id);
                           return _filterChip(
                             context,
                             cat.name,
                             isSelected,
-                            () => _toggleList(
-                              _tempFilters.categoryIds,
-                              cat.id,
-                              (updated) => _tempFilters =
-                                  _tempFilters.copyWith(categoryIds: updated),
-                            ),
+                            () => setState(() {
+                              final updatedCats = List<String>.from(_tempFilters.categoryIds);
+                              if (isSelected) {
+                                // Deselect parent AND all its children
+                                updatedCats.remove(cat.id);
+                                for (final child in cat.children) {
+                                  updatedCats.remove(child.id);
+                                }
+                              } else {
+                                updatedCats.add(cat.id);
+                              }
+                              _tempFilters = _tempFilters.copyWith(categoryIds: updatedCats);
+                            }),
                           );
                         }).toList(),
                       ),
                     ],
+
+                    // ── Subcategory (shown only when a parent with children is selected) ──
+                    Builder(builder: (context) {
+                      // Collect children of all currently-selected parent categories
+                      final visibleSubs = <CategoryModel>[];
+                      for (final parent in widget.categoryTree) {
+                        if (_tempFilters.categoryIds.contains(parent.id) &&
+                            parent.children.isNotEmpty) {
+                          visibleSubs.addAll(parent.children);
+                        }
+                      }
+                      if (visibleSubs.isEmpty) return const SizedBox.shrink();
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(height: 16.h),
+                          _sectionTitle(context, 'Subcategory'),
+                          SizedBox(height: 10.h),
+                          Wrap(
+                            spacing: 10.w,
+                            runSpacing: 8.h,
+                            children: visibleSubs.map((sub) {
+                              final isSelected = _tempFilters.categoryIds.contains(sub.id);
+                              return _filterChip(
+                                context,
+                                sub.name,
+                                isSelected,
+                                () => setState(() {
+                                  final updatedCats = List<String>.from(_tempFilters.categoryIds);
+                                  if (isSelected) {
+                                    updatedCats.remove(sub.id);
+                                  } else {
+                                    updatedCats.add(sub.id);
+                                  }
+                                  _tempFilters = _tempFilters.copyWith(categoryIds: updatedCats);
+                                }),
+                              );
+                            }).toList(),
+                          ),
+                        ],
+                      );
+                    }),
 
                     if (widget.brands.isNotEmpty) ...[
                       SizedBox(height: 20.h),
@@ -1032,7 +1156,6 @@ class _FilterBottomSheetState extends State<_FilterBottomSheet> {
                 ),
               ),
 
-              // Apply Button
               Container(
                 padding:
                     EdgeInsets.symmetric(horizontal: 20.w, vertical: 16.h),
@@ -1045,7 +1168,6 @@ class _FilterBottomSheetState extends State<_FilterBottomSheet> {
                   height: 48.h,
                   child: ElevatedButton(
                     onPressed: () {
-                      // Parse price inputs
                       final minP = double.tryParse(_minPriceCtrl.text);
                       final maxP = double.tryParse(_maxPriceCtrl.text);
                       SearchFilters finalFilters = _tempFilters.copyWith(

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:pet_shop/base/color_data.dart';
-import 'package:pet_shop/base/widget_utils.dart';
+import 'package:nirvista_e_commerce/base/color_data.dart';
+import 'package:nirvista_e_commerce/base/widget_utils.dart';
 
 class DropdownWithSearch<T> extends StatelessWidget {
   final String title;

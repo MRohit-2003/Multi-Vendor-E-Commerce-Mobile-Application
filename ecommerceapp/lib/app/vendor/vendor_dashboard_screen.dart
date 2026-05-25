@@ -3,18 +3,18 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:http/http.dart' as http;
-import 'package:pet_shop/base/get/login_data_controller.dart';
+import 'package:nirvista_e_commerce/base/get/login_data_controller.dart';
 import '../../services/vendor_api.dart';
 import '../../services/vendor_order_api.dart';
-import 'package:pet_shop/services/product_api.dart';
-import 'package:pet_shop/services/brand_api.dart';
-import 'package:pet_shop/services/category_api.dart';
-import 'package:pet_shop/app/model/api_models.dart';
-import 'package:pet_shop/services/enrichment_service.dart';
-import 'package:pet_shop/base/get/route_key.dart';
-import 'package:pet_shop/base/constant.dart';
-import 'package:pet_shop/base/get/bottom_selection_controller.dart';
+import 'package:nirvista_e_commerce/services/product_api.dart';
+import 'package:nirvista_e_commerce/services/brand_api.dart';
+import 'package:nirvista_e_commerce/services/category_api.dart';
+import 'package:nirvista_e_commerce/app/model/api_models.dart';
+import 'package:nirvista_e_commerce/base/get/route_key.dart';
+import 'package:nirvista_e_commerce/base/constant.dart';
+import 'package:nirvista_e_commerce/base/get/bottom_selection_controller.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  DESIGN TOKENS — teal theme, strengthened
@@ -43,7 +43,14 @@ const _kTextMuted      = Color(0xFF6B8680);
 // ─────────────────────────────────────────────────────────────────────────────
 //  HELPERS
 // ─────────────────────────────────────────────────────────────────────────────
-String _getVendorStatus(List<dynamic> items) {
+String _getVendorStatus(Map<String, dynamic> order) {
+  final String? oStatus = order['orderStatus']?.toString().toLowerCase();
+  
+  if (oStatus == 'delivered' || oStatus == 'cancelled' || oStatus == 'shipped') {
+    return oStatus!;
+  }
+
+  final items = order['items'] as List? ?? [];
   if (items.isEmpty) return 'pending';
   if (items.any((i) => i['fulfillmentStatus'] == 'cancelled')) return 'cancelled';
   if (items.every((i) => i['fulfillmentStatus'] == 'delivered')) return 'delivered';
@@ -147,11 +154,15 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
     return _orders.where((o) {
       final items = o['items'] as List? ?? [];
       final id = (o['id'] ?? '').toString().toLowerCase();
-      final status = _getVendorStatus(items).toLowerCase();
+      final status = _getVendorStatus(o as Map<String, dynamic>).toLowerCase();
       final productTitles = items.map((i) => i['product']?['title']?.toString().toLowerCase() ?? '').join(' ');
       return id.contains(q) || status.contains(q) || productTitles.contains(q);
     }).toList();
   }
+
+  // Guard to prevent _forceLogoutToLogin from being called multiple times
+  // (e.g., from both an API 401 response AND from _loginController.currentUser changing)
+  bool _isSessionExpired = false;
 
   @override
   void initState() {
@@ -172,7 +183,8 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
 
   Future<void> _loadInitial() async {
     if (_token.isEmpty) {
-      _snack('Missing token. Please login again.', true);
+      // No token at all — force back to login immediately
+      _forceLogoutToLogin(reason: 'Please log in to access the vendor dashboard.');
       return;
     }
     setState(() => _isBusy = true);
@@ -196,16 +208,87 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
     try { await fn(); } finally { if (loader && mounted) setState(() => _isBusy = false); }
   }
 
+  // ── Token Validation & Auto-Logout ──────────────────────────────────────
+  
+  /// Checks if API response indicates invalid/expired token and redirects to login if so
+  bool _checkTokenValidity(Map<String, dynamic> response) {
+    // Only treat HTTP 401 (Unauthorized) and 403 (Forbidden) as session expiry.
+    // Do NOT match on message strings — they are too broad and match
+    // legitimate errors like "Invalid product data" or "Token added successfully".
+    final statusCode = response['statusCode'];
+    if (statusCode == 401 || statusCode == 403) {
+      _handleInvalidToken();
+      return false;
+    }
+    return true;
+  }
+
+  /// Clears the entire navigation stack and sends the user to the login screen.
+  /// Used for session expiry and manual logout — ensures the vendor screen
+  /// cannot be reached again via the back button.
+  void _forceLogoutToLogin({String reason = 'Session expired. Please log in again.'}) {
+    // Guard: only run once — prevents re-entrant calls if multiple API responses
+    // or listeners fire simultaneously
+    if (_isSessionExpired) return;
+    _isSessionExpired = true;
+
+    _loginController.logout();
+    try {
+      if (Get.isRegistered<BottomItemSelectionController>()) {
+        Get.find<BottomItemSelectionController>().changePos(0);
+      }
+    } catch (e) {
+      debugPrint('BottomItemSelectionController not found: $e');
+    }
+    // Show snackbar BEFORE navigation so it displays on the login screen
+    Get.snackbar(
+      '',
+      '',
+      titleText: const SizedBox.shrink(),
+      messageText: Row(
+        children: [
+          const Icon(Icons.lock_outline_rounded, color: Colors.white, size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              reason,
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w500,
+                fontSize: 13,
+              ),
+            ),
+          ),
+        ],
+      ),
+      backgroundColor: const Color(0xFFEF4444),
+      snackPosition: SnackPosition.BOTTOM,
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      borderRadius: 12,
+      duration: const Duration(seconds: 3),
+      isDismissible: true,
+    );
+    // offAllNamed clears the entire navigation stack — vendor is NOT reachable via back button
+    Get.offAllNamed(loginRoute);
+  }
+
+  /// Handles invalid/expired token detected from an API response.
+  void _handleInvalidToken() {
+    debugPrint('[Auth] Invalid token detected. Redirecting to login...');
+    _forceLogoutToLogin();
+  }
+
   // ── API wrappers ─────────────────────────────────────────────────────────
 
   Future<void> _fetchProducts({bool loader = false}) => _run(() async {
     final r = await VendorApiService.getVendorProducts(_token);
+    if (!_checkTokenValidity(r)) return;
     if (r['success'] == true) {
       final d = r['data'];
       if (d is Map && d['products'] is List) {
         final List<Map<String, dynamic>> rawList = List<Map<String, dynamic>>.from(d['products']);
         final models = rawList.map((m) => ProductModel.fromJson(m)).toList();
-        await EnrichmentService.enrichProducts(models);
         for (int i = 0; i < models.length; i++) {
           rawList[i]['imageUrls'] = models[i].images;
           rawList[i]['thumbnail'] = models[i].thumbnail;
@@ -215,9 +298,9 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
             rawList[i]['variants'] = models[i].variants.map((v) => <String, dynamic>{
               'id': v.id,
               'variantName': v.variantName,
-              'sku': v.id,
+              // 'sku': v.id,
               'price': v.price,
-              'discountPrice': v.discountPrice,
+              // 'discountPrice': v.discountPrice,
               'stock': v.stock,
               'images': v.images,
             }).toList();
@@ -237,6 +320,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
   Future<void> _fetchBrands() async {
     try {
       final r = await BrandApiService.getAllBrands();
+      if (!_checkTokenValidity(r)) return;
       if (r['success'] == true) {
         final d = r['data'];
         if (mounted) setState(() => _brands = d is List ? d : []);
@@ -249,6 +333,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
   Future<void> _fetchCategories() async {
     try {
       final r = await CategoryApiService.getAllCategories();
+      if (!_checkTokenValidity(r)) return;
       if (r['success'] == true) {
         final d = r['data'];
         if (mounted) {
@@ -300,6 +385,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
 
   Future<void> _createProduct(Map<String, dynamic> body) => _run(() async {
     final r = await VendorApiService.createVendorProduct(_token, body);
+    if (!_checkTokenValidity(r)) return;
     if (r['success'] == true) {
       if (r['data'] != null && r['data'] is Map<String, dynamic>) {
         final newProduct = r['data'] as Map<String, dynamic>;
@@ -317,6 +403,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
 
   Future<void> _addVariant(String productId, Map<String, dynamic> payload) => _run(() async {
     final r = await VendorApiService.addVariant(_token, productId, payload);
+    if (!_checkTokenValidity(r)) return;
     _snack(r['message'] ?? 'Variant added', r['success'] != true);
     if (r['success'] == true) await _fetchProducts();
   });
@@ -325,6 +412,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
     final r = await VendorApiService.updateVendorProduct(_token, productId, {
       'variants': [{...payload, 'id': variantId}]
     });
+    if (!_checkTokenValidity(r)) return;
     _snack(r['message'] ?? 'Variant updated', r['success'] != true);
     if (r['success'] == true) await _fetchProducts();
   });
@@ -333,6 +421,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
     if (keyword.trim().isEmpty) { await _fetchProducts(loader: true); return; }
     await _run(() async {
       final r = await ProductApiService.searchProducts({'keyword': keyword.trim()});
+      if (!_checkTokenValidity(r)) return;
       if (r['success'] == true) {
         final d = r['data'];
         setState(() => _products = d is List ? d : []);
@@ -359,6 +448,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
 
     debugPrint('[Inventory] Raw response: $r');
 
+    if (!_checkTokenValidity(r)) return;
     if (r['success'] == true) {
       final d = r['data'];
       debugPrint('[Inventory] data type=${d.runtimeType}  keys=${d is Map ? (d as Map).keys.toList() : "n/a"}');
@@ -431,12 +521,14 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
           operation: operation,
           lowStockThreshold: lowStockThreshold,
         );
+        if (!_checkTokenValidity(r)) return;
         _snack(r['message'] ?? 'Adjusted', r['success'] != true);
         if (r['success'] == true) await _fetchInventory();
       });
 
   Future<void> _fetchOrders({bool loader = false}) => _run(() async {
     final r = await VendorOrderApiService.getVendorOrders(_token);
+    if (!_checkTokenValidity(r)) return;
     if (r['success'] == true) {
       final d = r['data'];
       if (d is Map && d['orders'] is List) {
@@ -451,6 +543,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
 
   Future<void> _fetchOrderById(String orderId) => _run(() async {
     final r = await VendorOrderApiService.getVendorOrderById(_token, orderId);
+    if (!_checkTokenValidity(r)) return;
     if (r['success'] == true) {
       _showOrderDetailDialog(r['data'] as Map<String, dynamic>? ?? {});
     } else {
@@ -460,6 +553,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
 
   Future<void> _updateFulfillment(String orderId, Map<String, dynamic> payload) => _run(() async {
     final r = await VendorOrderApiService.updateFulfillment(_token, orderId, payload);
+    if (!_checkTokenValidity(r)) return;
     _snack(r['message'] ?? 'Updated', r['success'] != true);
     if (r['success'] == true) await _fetchOrders();
   });
@@ -470,6 +564,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
       'refundQuantity': qty,
       'reason': reason,
     });
+    if (!_checkTokenValidity(r)) return;
     _snack(r['message'] ?? 'Refund processed', r['success'] != true);
     if (r['success'] == true) await _fetchOrders();
   });
@@ -478,6 +573,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
     final sales = await VendorApiService.getVendorSalesAnalytics(_token, timeframe: _analyticsTimeframe);
     final perf  = await VendorApiService.getVendorPerformanceAnalytics(_token, timeframe: _analyticsTimeframe);
     final top   = await VendorApiService.getVendorTopProducts(_token, timeframe: _analyticsTimeframe);
+    if (!_checkTokenValidity(sales) || !_checkTokenValidity(perf) || !_checkTokenValidity(top)) return;
     if (sales['success'] == true) _salesAnalytics = Map<String, dynamic>.from(sales['data'] ?? {});
     if (perf['success'] == true) _performanceAnalytics = Map<String, dynamic>.from(perf['data'] ?? {});
     if (top['success'] == true) {
@@ -491,17 +587,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
     if (mounted) setState(() {});
   }, loader: loader);
 
-  void _logout() {
-    _loginController.logout();
-    try {
-      if (Get.isRegistered<BottomItemSelectionController>()) {
-        Get.find<BottomItemSelectionController>().changePos(0);
-      }
-    } catch (e) {
-      debugPrint('BottomItemSelectionController not found: $e');
-    }
-    Constant.sendToNext(context, loginRoute);
-  }
+  void _logout() => _forceLogoutToLogin(reason: 'You have been logged out.');
 
   // ─────────────────────────────────────────────────────────────────────────
   //  SNACKBAR
@@ -514,13 +600,15 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
             color: Colors.white, size: 18),
         const SizedBox(width: 8),
         Expanded(child: Text(msg,
-            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500))),
+            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500, fontSize: 13))),
       ]),
       backgroundColor: isError ? _kRed : _kTeal,
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      margin: const EdgeInsets.all(16),
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       duration: const Duration(seconds: 4),
+      elevation: 8.0,
     ));
   }
 
@@ -756,8 +844,11 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
     final lowStock  = _inventorySummary['lowStockCount'] ?? 0;
     final revenue   = _salesAnalytics['summary']?['totalRevenue'] ?? '0.00';
 
+    final w = MediaQuery.of(context).size.width;
+    final pad = w < 600 ? 16.0 : 24.0;
+
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
+      padding: EdgeInsets.all(pad),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Expanded(
@@ -802,7 +893,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
           const SizedBox(height: 12),
           ..._orders.take(3).map((o) => _OrderRowCard(
                 order: o,
-                statusText: _getVendorStatus(o['items'] as List? ?? []),
+                statusText: _getVendorStatus(o as Map<String, dynamic>),
                 onFulfillment: () => _showFulfillmentDialog(o),
                 onViewDetail: () => _fetchOrderById(o['id']?.toString() ?? ''),
               )),
@@ -1044,7 +1135,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
     final filtered  = _filteredOrders;
     int pending = 0, processing = 0, shipped = 0, delivered = 0;
     for (final o in _orders) {
-      final s = _getVendorStatus(o['items'] as List? ?? []);
+      final s = _getVendorStatus(o as Map<String, dynamic>);
       if (s == 'pending') pending++;
       else if (s == 'processing') processing++;
       else if (s == 'shipped') shipped++;
@@ -1067,11 +1158,11 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
           const SizedBox(height: 14),
           Row(children: [
             Expanded(child: _MiniStatCard(label: 'Pending',    value: '$pending',    color: _kAmber)),
-            const SizedBox(width: 10),
+            const SizedBox(width: 8),
             Expanded(child: _MiniStatCard(label: 'Processing', value: '$processing', color: _kTeal)),
-            const SizedBox(width: 10),
+            const SizedBox(width: 8),
             Expanded(child: _MiniStatCard(label: 'Shipped',    value: '$shipped',    color: const Color(0xFF6366F1))),
-            const SizedBox(width: 10),
+            const SizedBox(width: 8),
             Expanded(child: _MiniStatCard(label: 'Delivered',  value: '$delivered',  color: _kGreen)),
           ]),
           const SizedBox(height: 12),
@@ -1095,7 +1186,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
                   final items = order['items'] as List? ?? [];
                   return _OrderRowCard(
                     order: order,
-                    statusText: _getVendorStatus(items),
+                    statusText: _getVendorStatus(order as Map<String, dynamic>),
                     onFulfillment: () => _showFulfillmentDialog(order),
                     onViewDetail: () => _fetchOrderById(order['id']?.toString() ?? ''),
                   );
@@ -1119,8 +1210,11 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
       'this_year': 'This Year', 'last_12_months': 'Last 12 Months',
     };
 
+    final w = MediaQuery.of(context).size.width;
+    final pad = w < 600 ? 16.0 : 24.0;
+
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
+      padding: EdgeInsets.all(pad),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           const Expanded(
@@ -1198,9 +1292,8 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
     final nameC     = TextEditingController();
     final descC     = TextEditingController();
     final priceC    = TextEditingController();
-    final discountC = TextEditingController();
+    // final discountC = TextEditingController();
     final stockC    = TextEditingController();
-    final urlC      = TextEditingController();
     final materialC = TextEditingController();
 
     String? selectedBrandId;
@@ -1208,7 +1301,6 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
     String? selectedSubCategoryId;
 
     final List<Map<String, dynamic>> variants  = [];
-    final List<String>               imageUrls = [];
 
     showDialog(
       context: context,
@@ -1229,32 +1321,13 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
             onConfirm: () async {
               final title     = nameC.text.trim();
               final priceText = priceC.text.trim();
-              final discText  = discountC.text.trim();
+              // final discText  = discountC.text.trim();
               final stockText = stockC.text.trim();
-
-              final autoUrl = urlC.text.trim();
-              if (autoUrl.isNotEmpty && !imageUrls.contains(autoUrl)) imageUrls.add(autoUrl);
 
               if (title.isEmpty) { _snack('Product title is required', true); return; }
               if (selectedBrandId == null || selectedBrandId!.isEmpty) { _snack('Please select a brand', true); return; }
               if (selectedCategoryId == null || selectedCategoryId!.isEmpty) { _snack('Please select a category', true); return; }
-
-              final price = priceText.isEmpty ? 0.0 : double.tryParse(priceText);
-              if (price == null) { _snack('Enter a valid price (e.g. 299.99)', true); return; }
-
-              final discountPrice = discText.isEmpty ? null : double.tryParse(discText);
-              final autoSku = '${title.replaceAll(RegExp(r"\s+"), "-").toLowerCase()}-${DateTime.now().millisecondsSinceEpoch}';
-              final defaultVariant = <String, dynamic>{
-                'sku'           : autoSku,
-                'variantName'   : 'Default',
-                'price'         : price,
-                'discountPrice' : discountPrice,
-                'stock'         : int.tryParse(stockText) ?? 0,
-                'images'        : List<String>.from(imageUrls),
-                'color'         : '',
-                'size'          : '',
-                'approvalStatus': 'pending',
-              };
+              if (variants.isEmpty) { _snack('Add the Product Variants', true); return; }
 
               final effectiveCategoryId =
                   (selectedSubCategoryId != null && selectedSubCategoryId!.isNotEmpty)
@@ -1269,7 +1342,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
                 'material'      : materialC.text.trim(),
                 'listingStatus' : 'active', 
                 'approvalStatus': 'pending',
-                'variants'      : [defaultVariant, ...variants],
+                'variants'      : variants,
               };
 
               Navigator.pop(ctx);
@@ -1379,10 +1452,10 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
                   ),
                 ],
               ],
-              _dInput(priceC,    'Base Price (₹) *',               Icons.currency_rupee_rounded, numeric: true),
-              _dInput(discountC, 'Discount Price (₹)',              Icons.tag_rounded,            numeric: true),
+              // _dInput(priceC,    'Base Price (₹) *',               Icons.currency_rupee_rounded, numeric: true),
+              // _dInput(discountC, 'Discount Price (₹)',              Icons.tag_rounded,            numeric: true),
               _dInput(materialC, 'Material (e.g. cotton, leather)', Icons.texture_rounded),
-              _dInput(stockC,    'Initial Stock',                   Icons.inventory_2_rounded,    numeric: true),
+              // _dInput(stockC,    'Initial Stock',                   Icons.inventory_2_rounded,    numeric: true),
               const SizedBox(height: 8),
               _sectionLabel('Additional Variants'),
               ...variants.asMap().entries.map((e) => _VariantFormCard(
@@ -1486,11 +1559,10 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
     final skuC         = TextEditingController();
     final variantNameC = TextEditingController();
     final priceC       = TextEditingController();
-    final discountC    = TextEditingController();
+    // final discountC    = TextEditingController();
     final sizeC        = TextEditingController();
     final colorC       = TextEditingController();
     final stockC       = TextEditingController();
-    final urlC         = TextEditingController();
     final List<String> imageUrls = [];
 
     showDialog(
@@ -1499,8 +1571,6 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
         builder: (ctx, setD) => _NirvistaDialog(
           title: 'Add Variant',
           onConfirm: () {
-            final autoUrl = urlC.text.trim();
-            if (autoUrl.isNotEmpty && !imageUrls.contains(autoUrl)) imageUrls.add(autoUrl);
             String sku = skuC.text.trim();
             if (sku.isEmpty) {
               sku = '${variantNameC.text.trim().isNotEmpty ? variantNameC.text.trim() : 'variant'}-${DateTime.now().millisecondsSinceEpoch}';
@@ -1510,7 +1580,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
               'sku': sku,
               'variantName': variantNameC.text.trim(),
               'price': double.tryParse(priceC.text.trim()) ?? 0,
-              'discountPrice': double.tryParse(discountC.text.trim()),
+              // 'discountPrice': double.tryParse(discountC.text.trim()),
               'size': sizeC.text.trim(),
               'color': colorC.text.trim(),
               'stock': int.tryParse(stockC.text.trim()) ?? 0,
@@ -1518,15 +1588,15 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
             });
           },
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            _dInput(skuC,         'SKU (optional)',     Icons.qr_code_2_rounded),
+            // _dInput(skuC,         'SKU (optional)',     Icons.qr_code_2_rounded),
             _dInput(variantNameC, 'Variant Name',       Icons.label_rounded),
             _dInput(priceC,       'Price (₹)',          Icons.currency_rupee_rounded, numeric: true),
-            _dInput(discountC,    'Discount Price (₹)', Icons.tag_rounded,            numeric: true),
+            // _dInput(discountC,    'Discount Price (₹)', Icons.tag_rounded,            numeric: true),
             _dInput(sizeC,        'Size',               Icons.straighten_rounded),
             _dInput(colorC,       'Color',              Icons.palette_rounded),
             _dInput(stockC,       'Stock',              Icons.inventory_2_rounded,    numeric: true),
             _sectionLabel('Images'),
-            _UrlOnlyImageAdder(urlController: urlC, imageUrls: imageUrls, onChanged: () => setD(() {})),
+            _ImagePickerAdder(imageUrls: imageUrls, onChanged: () => setD(() {})),
           ]),
         ),
       ),
@@ -1537,11 +1607,10 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
     final skuC         = TextEditingController(text: variant['sku']?.toString() ?? '');
     final variantNameC = TextEditingController(text: variant['variantName']?.toString() ?? '');
     final priceC       = TextEditingController(text: variant['price']?.toString() ?? '');
-    final discountC    = TextEditingController(text: variant['discountPrice']?.toString() ?? '');
+    // final discountC    = TextEditingController(text: variant['discountPrice']?.toString() ?? '');
     final sizeC        = TextEditingController(text: variant['size']?.toString() ?? '');
     final colorC       = TextEditingController(text: variant['color']?.toString() ?? '');
     final stockC       = TextEditingController(text: variant['stock']?.toString() ?? '');
-    final urlC         = TextEditingController();
     final imageUrls    = List<String>.from((variant['images'] as List? ?? []).map((e) => e.toString()));
 
     showDialog(
@@ -1550,14 +1619,12 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
         builder: (ctx, setD2) => _NirvistaDialog(
           title: 'Edit Variant',
           onConfirm: () {
-            final autoUrl = urlC.text.trim();
-            if (autoUrl.isNotEmpty && !imageUrls.contains(autoUrl)) imageUrls.add(autoUrl);
             Navigator.pop(ctx);
             _updateVariant(productId, variant['id'], {
               'sku': skuC.text.trim(),
               'variantName': variantNameC.text.trim(),
               'price': double.tryParse(priceC.text.trim()) ?? 0,
-              'discountPrice': double.tryParse(discountC.text.trim()),
+              // 'discountPrice': double.tryParse(discountC.text.trim()),
               'size': sizeC.text.trim(),
               'color': colorC.text.trim(),
               'stock': int.tryParse(stockC.text.trim()) ?? 0,
@@ -1568,12 +1635,12 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
             _dInput(skuC,         'SKU',                Icons.qr_code_2_rounded),
             _dInput(variantNameC, 'Variant Name',       Icons.label_rounded),
             _dInput(priceC,       'Price (₹)',          Icons.currency_rupee_rounded, numeric: true),
-            _dInput(discountC,    'Discount Price (₹)', Icons.tag_rounded,            numeric: true),
+            // _dInput(discountC,    'Discount Price (₹)', Icons.tag_rounded,            numeric: true),
             _dInput(sizeC,        'Size',               Icons.straighten_rounded),
             _dInput(colorC,       'Color',              Icons.palette_rounded),
             _dInput(stockC,       'Stock',              Icons.inventory_2_rounded,    numeric: true),
             _sectionLabel('Images'),
-            _UrlOnlyImageAdder(urlController: urlC, imageUrls: imageUrls, onChanged: () => setD2(() {})),
+            _ImagePickerAdder(imageUrls: imageUrls, onChanged: () => setD2(() {})),
           ]),
         ),
       ),
@@ -2106,6 +2173,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
     final addr    = order['shippingAddress'] as Map<String, dynamic>? ?? {};
     final items   = order['items'] as List? ?? [];
     final orderId = order['id']?.toString() ?? '';
+    final createdAt = order['createdAt']?.toString() ?? '';
 
     showDialog(
       context: context,
@@ -2122,6 +2190,20 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
               child: ListView(
                 padding: const EdgeInsets.all(20),
                 children: [
+                  const Text('ORDER INFO', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: _kTextMuted, letterSpacing: 1)),
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(color: _kBg, borderRadius: BorderRadius.circular(12), border: Border.all(color: _kBorder)),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('Order ID: $orderId', style: const TextStyle(fontWeight: FontWeight.w700, color: _kText)),
+                      if (createdAt.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text('Date: ${createdAt.length > 10 ? createdAt.substring(0, 10).replaceAll('-', '/') : createdAt}', style: const TextStyle(fontSize: 13, color: _kText)),
+                      ]
+                    ]),
+                  ),
+                  const SizedBox(height: 24),
                   const Text('SHIPPING ADDRESS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: _kTextMuted, letterSpacing: 1)),
                   const SizedBox(height: 8),
                   Container(
@@ -2290,18 +2372,18 @@ class _KpiCard extends StatelessWidget {
   final bool compact;
   @override
   Widget build(BuildContext context) => Container(
-    padding: EdgeInsets.all(compact ? 14 : 18),
+    padding: EdgeInsets.all(compact ? 12 : 16),
     decoration: BoxDecoration(
       color: _kCard, borderRadius: BorderRadius.circular(16), border: Border.all(color: _kBorder),
       boxShadow: [BoxShadow(color: data.color.withOpacity(0.06), blurRadius: 12, offset: const Offset(0, 4))],
     ),
     child: Row(children: [
-      Container(width: 48, height: 48, decoration: BoxDecoration(color: data.bgColor, borderRadius: BorderRadius.circular(14)), child: Icon(data.icon, color: data.color, size: 22)),
-      const SizedBox(width: 14),
+      Container(width: 44, height: 44, decoration: BoxDecoration(color: data.bgColor, borderRadius: BorderRadius.circular(14)), child: Icon(data.icon, color: data.color, size: 20)),
+      const SizedBox(width: 12),
       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(data.label, style: const TextStyle(color: _kTextMuted, fontSize: 12, fontWeight: FontWeight.w500)),
+        FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(data.label, style: const TextStyle(color: _kTextMuted, fontSize: 12, fontWeight: FontWeight.w500))),
         const SizedBox(height: 3),
-        Text(data.value, style: TextStyle(fontSize: compact ? 18 : 20, fontWeight: FontWeight.w800, color: _kText), overflow: TextOverflow.ellipsis),
+        FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(data.value, style: TextStyle(fontSize: compact ? 18 : 20, fontWeight: FontWeight.w800, color: _kText))),
       ])),
     ]),
   );
@@ -2313,11 +2395,12 @@ class _MiniStatCard extends StatelessWidget {
   final Color color;
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+    padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
     decoration: BoxDecoration(color: color.withOpacity(0.08), borderRadius: BorderRadius.circular(12), border: Border.all(color: color.withOpacity(0.2))),
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: color)),
-      Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: _kTextMuted)),
+      FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: color))),
+      const SizedBox(height: 2),
+      FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: _kTextMuted))),
     ]),
   );
 }
@@ -2337,9 +2420,9 @@ class _AnalyticsGrid extends StatelessWidget {
           decoration: BoxDecoration(color: _kCard, borderRadius: BorderRadius.circular(14), border: Border.all(color: _kBorder),
               boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 6, offset: const Offset(0, 2))]),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(item.label, style: const TextStyle(color: _kTextMuted, fontSize: 11, fontWeight: FontWeight.w500)),
+            FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(item.label, style: const TextStyle(color: _kTextMuted, fontSize: 11, fontWeight: FontWeight.w500))),
             const SizedBox(height: 6),
-            Text(item.value, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: _kText)),
+            FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(item.value, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: _kText))),
           ]),
         )),
     ]);
@@ -2451,8 +2534,8 @@ class _ProductCard extends StatelessWidget {
     final sku           = firstVariant?['sku'] ?? firstVariant?['variantName'] ?? '—';
     final stock         = firstVariant?['stock'] ?? 0;
     final originalPrice = firstVariant?['price'] ?? product['basePrice'] ?? product['price'] ?? 0;
-    final discountPrice = firstVariant?['discountPrice'];
-    final displayPrice  = (discountPrice != null && (double.tryParse(discountPrice.toString()) ?? 0) > 0) ? discountPrice : originalPrice;
+    // final discountPrice = firstVariant?['discountPrice'];
+    // final displayPrice  = (discountPrice != null && (double.tryParse(discountPrice.toString()) ?? 0) > 0) ? discountPrice : originalPrice;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -2471,21 +2554,18 @@ class _ProductCard extends StatelessWidget {
               Text(product['title']?.toString() ?? product['name']?.toString() ?? 'Unnamed',
                   style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: _kText)),
               const SizedBox(height: 6),
-              Row(children: [_InfoChip(Icons.qr_code_2_rounded, sku.toString()), const SizedBox(width: 14), _InfoChip(Icons.inventory_2_rounded, '$stock units')]),
-              const SizedBox(height: 6),
-              Row(children: [
-                Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3), decoration: BoxDecoration(color: _kTealLight, borderRadius: BorderRadius.circular(6)),
-                    child: Text('₹$displayPrice', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: _kTealDark))),
-                if (discountPrice != null && (double.tryParse(discountPrice.toString()) ?? 0) > 0) ...[
-                  const SizedBox(width: 6),
-                  Text('₹$originalPrice', style: const TextStyle(fontSize: 11, color: Color(0xFF757575), decoration: TextDecoration.lineThrough, decorationColor: Color(0xFF555555), decorationThickness: 1.5)),
-                ],
-                const SizedBox(width: 8),
-                if (variants.isNotEmpty)
-                  Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(color: _kBg, borderRadius: BorderRadius.circular(6), border: Border.all(color: _kBorder)),
-                      child: Text('${variants.length} variant${variants.length > 1 ? 's' : ''}', style: const TextStyle(fontSize: 11, color: _kTextMuted, fontWeight: FontWeight.w600))),
-              ]),
+              Wrap(spacing: 14, runSpacing: 6, children: [_InfoChip(Icons.qr_code_2_rounded, sku.toString()), _InfoChip(Icons.inventory_2_rounded, '$stock units')]),
+              const SizedBox(height: 8),
+              // Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              //   Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3), decoration: BoxDecoration(color: _kTealLight, borderRadius: BorderRadius.circular(6)),
+              //       child: Text('₹$displayPrice', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: _kTealDark))),
+              //   // if (discountPrice != null && (double.tryParse(discountPrice.toString()) ?? 0) > 0)
+              //     // Text('₹$originalPrice', style: const TextStyle(fontSize: 11, color: Color(0xFF757575), decoration: TextDecoration.lineThrough, decorationColor: Color(0xFF555555), decorationThickness: 1.5)),
+              //   if (variants.isNotEmpty)
+              //     Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              //         decoration: BoxDecoration(color: _kBg, borderRadius: BorderRadius.circular(6), border: Border.all(color: _kBorder)),
+              //         child: Text('${variants.length} variant${variants.length > 1 ? 's' : ''}', style: const TextStyle(fontSize: 11, color: _kTextMuted, fontWeight: FontWeight.w600))),
+              // ]),
             ])),
             Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                 decoration: BoxDecoration(color: _statusBg(status), borderRadius: BorderRadius.circular(20)),
@@ -2526,7 +2606,7 @@ class _InventoryCard extends StatelessWidget {
     final available   = (item['availableStock'] as num?)?.toInt() ?? (totalStock - reserved);
     final threshold   = (item['lowStockThreshold'] as num?)?.toInt() ?? 5;
     final price       = item['price'];
-    final discPrice   = item['discountPrice'];
+    // final discPrice   = item['discountPrice'];
     final color       = item['color']?.toString();
     final size        = item['size']?.toString();
     final approvalStatus = item['approvalStatus']?.toString();
@@ -2636,14 +2716,14 @@ class _InventoryCard extends StatelessWidget {
               _InventoryChip(Icons.palette_outlined, color, _kTeal),
             if (size != null && size.isNotEmpty)
               _InventoryChip(Icons.straighten_rounded, size, _kTeal),
-            if (price != null)
-              _InventoryChip(
-                Icons.currency_rupee_rounded,
-                discPrice != null && (double.tryParse(discPrice.toString()) ?? 0) > 0
-                    ? '₹$discPrice  (was ₹$price)'
-                    : '₹$price',
-                _kTealDark,
-              ),
+            // if (price != null)
+            //   _InventoryChip(
+            //     Icons.currency_rupee_rounded,
+            //     discPrice != null && (double.tryParse(discPrice.toString()) ?? 0) > 0
+            //         ? '₹$discPrice  (was ₹$price)'
+            //         : '₹$price',
+            //     _kTealDark,
+            //   ),
             if (approvalStatus != null && approvalStatus.isNotEmpty)
               _InventoryChip(
                 Icons.verified_outlined,
@@ -2673,13 +2753,13 @@ class _InventoryCard extends StatelessWidget {
           child: Row(children: [
             // Stock counts summary
             Expanded(
-              child: Row(children: [
+              child: Wrap(spacing: 12, runSpacing: 8, children: [
                 _StockPill('Total', totalStock, _kTeal),
-                const SizedBox(width: 8),
                 _StockPill('Available', available, statusColor),
-                if (reserved > 0) ...[const SizedBox(width: 8), _StockPill('Reserved', reserved, _kAmber)],
+                if (reserved > 0) _StockPill('Reserved', reserved, _kAmber),
               ]),
             ),
+            const SizedBox(width: 8),
             _TealButton(label: 'Adjust Stock', icon: Icons.edit_rounded, onPressed: onAdjust, compact: true),
           ]),
         ),
@@ -2738,35 +2818,39 @@ class _OrderRowCard extends StatelessWidget {
     final items     = order['items'] as List? ?? [];
     double total    = 0;
     for (final i in items) { total += (double.tryParse(i['priceAtPurchase']?.toString() ?? '0') ?? 0) * (i['quantity'] ?? 1); }
-    final createdAt = order['createdAt']?.toString() ?? '';
+    
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(color: _kCard, borderRadius: BorderRadius.circular(14), border: Border.all(color: _kBorder),
           boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 6, offset: const Offset(0, 2))]),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        child: Row(children: [
-          Container(width: 44, height: 44, decoration: BoxDecoration(color: _kTealLight, borderRadius: BorderRadius.circular(12)), child: const Icon(Icons.receipt_long_rounded, color: _kTeal, size: 20)),
-          const SizedBox(width: 14),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('#${orderId.length > 8 ? orderId.substring(0, 8) : orderId}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: _kText)),
-            const SizedBox(height: 3),
-            Row(children: [
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Container(width: 44, height: 44, decoration: BoxDecoration(color: _kTealLight, borderRadius: BorderRadius.circular(12)), child: const Icon(Icons.receipt_long_rounded, color: _kTeal, size: 20)),
+            const SizedBox(width: 14),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('#${orderId.length > 8 ? orderId.substring(0, 8) : orderId}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: _kText)),
+              const SizedBox(height: 3),
               Container(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3), decoration: BoxDecoration(color: _statusBg(statusText), borderRadius: BorderRadius.circular(6)),
                   child: Text(statusText.toUpperCase(), style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: _statusColor(statusText)))),
-              if (createdAt.isNotEmpty) ...[const SizedBox(width: 8), Text(createdAt.length > 10 ? createdAt.substring(0, 10).replaceAll('-', '/') : createdAt, style: const TextStyle(color: _kTextMuted, fontSize: 11))],
+            ])),
+            Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              Text('₹${total.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: _kTeal)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                alignment: WrapAlignment.end,
+                children: [
+                  _OutlineBtn(label: 'Detail', onPressed: onViewDetail, compact: true),
+                  _TealButton(label: 'Fulfill', icon: Icons.local_shipping_rounded, onPressed: onFulfillment, compact: true),
+                ],
+              ),
             ]),
-          ])),
-          Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Text('₹${total.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: _kTeal)),
-            const SizedBox(height: 6),
-            Row(children: [
-              _OutlineBtn(label: 'Detail', onPressed: onViewDetail, compact: true),
-              const SizedBox(width: 6),
-              _TealButton(label: 'Fulfill', icon: Icons.local_shipping_rounded, onPressed: onFulfillment, compact: true),
-            ]),
-          ]),
-        ]),
+          ],
+        ),
       ),
     );
   }
@@ -2924,30 +3008,48 @@ class _NirvistaDialog extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────────────────────
 //  URL-ONLY IMAGE ADDER  (no device/gallery picker)
 // ─────────────────────────────────────────────────────────────────────────────
-class _UrlOnlyImageAdder extends StatefulWidget {
-  const _UrlOnlyImageAdder({
-    required this.urlController,
+// ─────────────────────────────────────────────────────────────────────────────
+//  IMAGE PICKER ADDER (Supports Gallery & Cloudinary via base64)
+// ─────────────────────────────────────────────────────────────────────────────
+class _ImagePickerAdder extends StatefulWidget {
+  const _ImagePickerAdder({
     required this.imageUrls,
     required this.onChanged,
   });
-  final TextEditingController urlController;
   final List<String> imageUrls;
   final VoidCallback onChanged;
 
   @override
-  State<_UrlOnlyImageAdder> createState() => _UrlOnlyImageAdderState();
+  State<_ImagePickerAdder> createState() => _ImagePickerAdderState();
 }
 
-class _UrlOnlyImageAdderState extends State<_UrlOnlyImageAdder> {
-  void _addTypedUrl() {
-    final url = widget.urlController.text.trim();
-    if (url.isEmpty) return;
-    if (!widget.imageUrls.contains(url)) {
-      widget.imageUrls.add(url);
-      widget.onChanged();
+class _ImagePickerAdderState extends State<_ImagePickerAdder> {
+  final ImagePicker _picker = ImagePicker();
+  bool _isPicking = false;
+
+  Future<void> _pickImage() async {
+    if (_isPicking) return;
+    setState(() => _isPicking = true);
+    try {
+      final XFile? image = await _picker.pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 70, // Compress for faster upload
+      );
+      
+      if (image != null) {
+        final bytes = await image.readAsBytes();
+        final base64Image = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+        
+        if (!widget.imageUrls.contains(base64Image)) {
+          widget.imageUrls.add(base64Image);
+          widget.onChanged();
+        }
+      }
+    } catch (e) {
+      debugPrint('Error picking image: $e');
+    } finally {
+      if (mounted) setState(() => _isPicking = false);
     }
-    widget.urlController.clear();
-    setState(() {});
   }
 
   void _remove(int index) {
@@ -2969,60 +3071,37 @@ class _UrlOnlyImageAdderState extends State<_UrlOnlyImageAdder> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             Expanded(
-              child: TextField(
-                controller: widget.urlController,
-                style: const TextStyle(fontSize: 13),
-                onChanged: (_) => setState(() {}),
-                onSubmitted: (_) => _addTypedUrl(),
-                decoration: InputDecoration(
-                  hintText: 'Paste image URL…',
-                  hintStyle: const TextStyle(color: _kTextMuted, fontSize: 12),
-                  isDense: true,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: _kBorder)),
-                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: _kBorder)),
-                  focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: _kTeal, width: 1.5)),
-                  filled: true,
-                  fillColor: Colors.white,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                  suffixIcon: widget.urlController.text.isNotEmpty
-                      ? IconButton(
-                          icon: const Icon(Icons.clear_rounded, size: 16, color: _kTextMuted),
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () { widget.urlController.clear(); setState(() {}); },
-                        )
-                      : null,
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            // ── Link / Add URL button only ──────────────────────────────
-            Tooltip(
-              message: 'Add URL',
-              child: InkWell(
-                onTap: _addTypedUrl,
-                borderRadius: BorderRadius.circular(8),
-                child: Container(
-                  width: 38, height: 38,
-                  decoration: BoxDecoration(color: _kTealLight, borderRadius: BorderRadius.circular(8)),
-                  child: const Icon(Icons.link_rounded, color: _kTeal, size: 20),
-                ),
-              ),
-            ),
-          ]),
-          if (widget.imageUrls.isEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
               child: Text(
-                'Paste an image URL and tap the link icon to add it.',
-                style: TextStyle(color: _kTeal.withOpacity(0.7), fontSize: 11),
+                'Add Images for the Product',
+                style: TextStyle(color: _kTextMuted, fontSize: 12, fontStyle: FontStyle.italic),
               ),
             ),
+            const SizedBox(width: 8),
+            _isPicking
+                ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2, color: _kTeal))
+                : Tooltip(
+                    message: 'Pick from Gallery',
+                    child: InkWell(
+                      onTap: _pickImage,
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        width: 42, height: 42,
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(colors: [_kTeal, _kTealDark]),
+                          borderRadius: BorderRadius.circular(10),
+                          boxShadow: [BoxShadow(color: _kTeal.withOpacity(0.3), blurRadius: 8, offset: const Offset(0, 2))],
+                        ),
+                        child: const Icon(Icons.add_photo_alternate_rounded, color: Colors.white, size: 22),
+                      ),
+                    ),
+                  ),
+          ]),
         ]),
       ),
       if (widget.imageUrls.isNotEmpty) ...[
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
         Wrap(
-          spacing: 8, runSpacing: 8,
+          spacing: 10, runSpacing: 10,
           children: widget.imageUrls.asMap().entries.map((entry) {
             final index = entry.key;
             final url   = entry.value;
@@ -3030,21 +3109,26 @@ class _UrlOnlyImageAdderState extends State<_UrlOnlyImageAdder> {
               clipBehavior: Clip.none,
               children: [
                 Container(
-                  width: 80, height: 80,
-                  decoration: BoxDecoration(color: _kTealLight, borderRadius: BorderRadius.circular(10), border: Border.all(color: _kTeal.withOpacity(0.25))),
+                  width: 84, height: 84,
+                  decoration: BoxDecoration(
+                    color: _kBg, 
+                    borderRadius: BorderRadius.circular(12), 
+                    border: Border.all(color: _kTeal.withOpacity(0.2)),
+                    boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 4)],
+                  ),
                   child: ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(12),
                     child: _buildTileImage(url),
                   ),
                 ),
                 Positioned(
-                  top: -6, right: -6,
+                  top: -8, right: -8,
                   child: GestureDetector(
                     onTap: () => _remove(index),
                     child: Container(
-                      padding: const EdgeInsets.all(3),
-                      decoration: const BoxDecoration(color: _kRed, shape: BoxShape.circle),
-                      child: const Icon(Icons.close_rounded, size: 12, color: Colors.white),
+                      padding: const EdgeInsets.all(4),
+                      decoration: const BoxDecoration(color: _kRed, shape: BoxShape.circle, boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 4)]),
+                      child: const Icon(Icons.close_rounded, size: 14, color: Colors.white),
                     ),
                   ),
                 ),
@@ -3052,32 +3136,25 @@ class _UrlOnlyImageAdderState extends State<_UrlOnlyImageAdder> {
             );
           }).toList(),
         ),
-        const SizedBox(height: 4),
-        Text('${widget.imageUrls.length} image(s) added',
-            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _kTealDark)),
+        const SizedBox(height: 6),
+        Text('${widget.imageUrls.length} image(s) selected',
+            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: _kTealDark)),
       ],
     ]);
   }
 
   Widget _buildTileImage(String url) {
-    if (url.startsWith('http') || url.startsWith('https')) {
+    if (url.startsWith('data:image')) {
+      // Base64 preview
+      try {
+        final base64Str = url.split(',').last;
+        return Image.memory(base64Decode(base64Str), width: 84, height: 84, fit: BoxFit.cover);
+      } catch (e) {
+        return _errorPlaceholder();
+      }
+    } else if (url.startsWith('http')) {
       return Image.network(
-        url, width: 80, height: 80, fit: BoxFit.cover,
-        loadingBuilder: (_, child, progress) {
-          if (progress == null) return child;
-          return Center(
-            child: SizedBox(
-              width: 20, height: 20,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                value: progress.expectedTotalBytes != null
-                    ? progress.cumulativeBytesLoaded / progress.expectedTotalBytes!
-                    : null,
-                color: _kTeal,
-              ),
-            ),
-          );
-        },
+        url, width: 84, height: 84, fit: BoxFit.cover,
         errorBuilder: (_, __, ___) => _errorPlaceholder(),
       );
     }
@@ -3085,12 +3162,8 @@ class _UrlOnlyImageAdderState extends State<_UrlOnlyImageAdder> {
   }
 
   Widget _errorPlaceholder() => Container(
-    color: _kRedLight.withOpacity(0.5),
-    child: const Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-      Icon(Icons.broken_image_rounded, color: _kRed, size: 24),
-      SizedBox(height: 4),
-      Text('Load Error', style: TextStyle(fontSize: 9, color: _kRed, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
-    ]),
+    color: _kRedLight.withOpacity(0.3),
+    child: const Center(child: Icon(Icons.broken_image_rounded, color: _kRed, size: 24)),
   );
 }
 
@@ -3108,43 +3181,39 @@ class _VariantFormCard extends StatefulWidget {
 }
 
 class _VariantFormCardState extends State<_VariantFormCard> {
-  late final TextEditingController _skuC, _stockC, _priceC, _discC, _colorC, _sizeC, _urlC;
+  late final TextEditingController _skuC, _variantNameC, _stockC, _priceC, _colorC, _sizeC, _urlC;
   final List<String> _imageUrls = [];
 
   @override
   void initState() {
     super.initState();
-    _skuC   = TextEditingController(text: widget.data['sku']?.toString() ?? '');
-    _stockC = TextEditingController(text: widget.data['stock']?.toString() ?? '');
-    _priceC = TextEditingController(text: widget.data['price']?.toString() ?? '');
-    _discC  = TextEditingController(text: widget.data['discountPrice']?.toString() ?? '');
-    _colorC = TextEditingController(text: widget.data['color']?.toString() ?? '');
-    _sizeC  = TextEditingController(text: widget.data['size']?.toString() ?? '');
-    _urlC   = TextEditingController();
+    _skuC        = TextEditingController(text: widget.data['sku']?.toString() ?? '');
+    _variantNameC = TextEditingController(text: widget.data['variantName']?.toString() ?? '');
+    _stockC      = TextEditingController(text: widget.data['stock']?.toString() ?? '');
+    _priceC      = TextEditingController(text: widget.data['price']?.toString() ?? '');
+    _colorC      = TextEditingController(text: widget.data['color']?.toString() ?? '');
+    _sizeC       = TextEditingController(text: widget.data['size']?.toString() ?? '');
     if (widget.data['images'] is List) _imageUrls.addAll((widget.data['images'] as List).map((e) => e.toString()));
     else if (widget.data['imageUrls'] is List) _imageUrls.addAll((widget.data['imageUrls'] as List).map((e) => e.toString()));
-    for (final c in [_skuC, _stockC, _priceC, _discC, _colorC, _sizeC, _urlC]) { c.addListener(_sync); }
+    for (final c in [_skuC, _variantNameC, _stockC, _priceC, _colorC, _sizeC]) { c.addListener(_sync); }
   }
 
   void _sync() {
     String sku = _skuC.text.trim();
     if (sku.isEmpty) sku = 'variant-${widget.index}-${DateTime.now().millisecondsSinceEpoch}';
     widget.data['sku']           = sku;
+    widget.data['variantName']   = _variantNameC.text.trim();
     widget.data['stock']         = int.tryParse(_stockC.text.trim()) ?? 0;
     widget.data['price']         = double.tryParse(_priceC.text.trim()) ?? 0;
-    widget.data['discountPrice'] = double.tryParse(_discC.text.trim());
     widget.data['color']         = _colorC.text.trim();
     widget.data['size']          = _sizeC.text.trim();
-    final autoUrl = _urlC.text.trim();
-    final combinedImages = List<String>.from(_imageUrls);
-    if (autoUrl.isNotEmpty && !combinedImages.contains(autoUrl)) combinedImages.add(autoUrl);
-    widget.data['images'] = combinedImages;
+    widget.data['images'] = List<String>.from(_imageUrls);
     widget.onChanged();
   }
 
   @override
   void dispose() {
-    for (final c in [_skuC, _stockC, _priceC, _discC, _colorC, _sizeC, _urlC]) c.dispose();
+    for (final c in [_skuC, _variantNameC, _stockC, _priceC, _colorC, _sizeC]) c.dispose();
     super.dispose();
   }
 
@@ -3175,17 +3244,17 @@ class _VariantFormCardState extends State<_VariantFormCard> {
       Padding(
         padding: const EdgeInsets.all(14),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          _varInput(_skuC,   'SKU (optional)',      Icons.qr_code_2_rounded),
-          _varInput(_priceC, 'Price (₹)',           Icons.currency_rupee_rounded, numeric: true),
-          _varInput(_discC,  'Discount Price (₹)',  Icons.tag_rounded,            numeric: true),
-          _varInput(_colorC, 'Color',               Icons.palette_rounded),
-          _varInput(_sizeC,  'Size',                Icons.straighten_rounded),
-          _varInput(_stockC, 'Stock',               Icons.inventory_2_rounded,    numeric: true),
+          // _varInput(_skuC,        'SKU (optional)',      Icons.qr_code_2_rounded),
+          _varInput(_variantNameC, 'Variant Name',       Icons.label_rounded),
+          _varInput(_priceC,      'Price (₹)',           Icons.currency_rupee_rounded, numeric: true),
+          _varInput(_colorC,      'Color',               Icons.palette_rounded),
+          _varInput(_sizeC,       'Size',                Icons.straighten_rounded),
+          _varInput(_stockC,      'Stock',               Icons.inventory_2_rounded,    numeric: true),
           const Align(alignment: Alignment.centerLeft, child: Padding(
             padding: EdgeInsets.only(bottom: 8, top: 4),
             child: Text('Variant Images', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _kTealDark)),
           )),
-          _UrlOnlyImageAdder(urlController: _urlC, imageUrls: _imageUrls, onChanged: _sync),
+          _ImagePickerAdder(imageUrls: _imageUrls, onChanged: _sync),
         ]),
       ),
     ]),

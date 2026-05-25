@@ -2,11 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_staggered_animations/flutter_staggered_animations.dart';
 import 'package:get/get.dart';
-import 'package:pet_shop/base/constant.dart';
-import 'package:pet_shop/base/fetch_pixels.dart';
-import 'package:pet_shop/base/get/bottom_selection_controller.dart';
-import 'package:pet_shop/base/get/route_key.dart';
-import 'package:pet_shop/woocommerce/model/products.dart';
+import 'package:nirvista_e_commerce/base/constant.dart';
+import 'package:nirvista_e_commerce/base/fetch_pixels.dart';
+import 'package:nirvista_e_commerce/base/get/bottom_selection_controller.dart';
+import 'package:nirvista_e_commerce/base/get/route_key.dart';
+import 'package:nirvista_e_commerce/woocommerce/model/products.dart';
 
 import '../../base/get/home_controller.dart';
 import '../../base/get/product_data.dart';

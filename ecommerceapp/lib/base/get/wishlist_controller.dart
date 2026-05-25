@@ -1,8 +1,8 @@
 import 'package:get/get.dart';
-import 'package:pet_shop/services/wishlist_api.dart';
-import 'package:pet_shop/base/color_data.dart';
-import 'package:pet_shop/base/get/login_data_controller.dart';
-import 'package:pet_shop/woocommerce/model/user.dart';
+import 'package:nirvista_e_commerce/services/wishlist_api.dart';
+import 'package:nirvista_e_commerce/base/color_data.dart';
+import 'package:nirvista_e_commerce/base/get/login_data_controller.dart';
+import 'package:nirvista_e_commerce/woocommerce/model/user.dart';
 import 'package:flutter/material.dart';
 
 /// A single source of truth for wishlist state, shared by
@@ -282,15 +282,37 @@ class WishlistController extends GetxController {
   //      null context crashes when called outside a visible scaffold.
   void _snack(String message, {bool isError = false}) {
     Get.snackbar(
-      isError ? "Error" : "Success",
-      message,
-      backgroundColor: isError ? Colors.redAccent : accentColor,
-      colorText: Colors.white,
+      '',
+      '',
+      titleText: const SizedBox.shrink(),
+      messageText: Row(
+        children: [
+          Icon(
+            isError ? Icons.error_outline_rounded : Icons.check_circle_outline_rounded,
+            color: Colors.white,
+            size: 18,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w500,
+                fontSize: 13,
+              ),
+            ),
+          ),
+        ],
+      ),
+      backgroundColor: isError ? Colors.redAccent.shade700 : accentColor,
       snackPosition: SnackPosition.BOTTOM,
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      borderRadius: 10,
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      borderRadius: 12,
       duration: const Duration(seconds: 2),
       isDismissible: true,
+      animationDuration: const Duration(milliseconds: 300),
     );
   }
 }

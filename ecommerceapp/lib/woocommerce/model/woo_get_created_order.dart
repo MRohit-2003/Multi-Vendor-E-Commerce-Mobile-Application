@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:pet_shop/woocommerce/model/customer.dart';
+import 'package:nirvista_e_commerce/woocommerce/model/customer.dart';
 
 WooGetCreatedOrder wooGetCreatedOrderFromJson(String str) => WooGetCreatedOrder.fromJson(json.decode(str));
 

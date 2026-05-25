@@ -1,10 +1,10 @@
-import 'package:pet_shop/app/model_ui/model_best_selling_pro.dart';
-import 'package:pet_shop/app/model_ui/model_blog.dart';
-import 'package:pet_shop/app/model_ui/model_cart.dart';
-import 'package:pet_shop/app/model_ui/model_category.dart';
-import 'package:pet_shop/app/model_ui/model_coupons.dart';
-import 'package:pet_shop/app/model_ui/model_favourite.dart';
-import 'package:pet_shop/app/model_ui/model_payment_method.dart';
+import 'package:nirvista_e_commerce/app/model_ui/model_best_selling_pro.dart';
+import 'package:nirvista_e_commerce/app/model_ui/model_blog.dart';
+import 'package:nirvista_e_commerce/app/model_ui/model_cart.dart';
+import 'package:nirvista_e_commerce/app/model_ui/model_category.dart';
+import 'package:nirvista_e_commerce/app/model_ui/model_coupons.dart';
+import 'package:nirvista_e_commerce/app/model_ui/model_favourite.dart';
+import 'package:nirvista_e_commerce/app/model_ui/model_payment_method.dart';
 import '../app/model/model_bottom_nav.dart';
 import '../app/model/model_intro.dart';
 import '../app/model_ui/model_order.dart';

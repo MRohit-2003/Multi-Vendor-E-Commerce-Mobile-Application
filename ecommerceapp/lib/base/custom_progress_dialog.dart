@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:synchronized/synchronized.dart';
-import 'package:pet_shop/base/color_data.dart';
+import 'package:nirvista_e_commerce/base/color_data.dart';
 
 class CustomProgressDialog extends StatelessWidget {
   const CustomProgressDialog({
