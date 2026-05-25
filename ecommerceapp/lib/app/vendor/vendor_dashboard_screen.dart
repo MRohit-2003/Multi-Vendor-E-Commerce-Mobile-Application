@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:convert';
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -84,6 +85,11 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
     with TickerProviderStateMixin {
   final LoginDataController _loginController = Get.find<LoginDataController>();
   int _selectedSection = 0;
+  
+  late Timer _productRefreshTimer;
+  final Duration _refreshInterval = const Duration(seconds: 30); // 30 or 60 seconds
+  bool _isAutoRefreshing = false;
+  
 
   static const List<String> _sectionTitles = [
     'Dashboard', 'Products', 'Inventory', 'Orders', 'Analytics',
@@ -170,11 +176,40 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
     _productSearchC.addListener(() => setState(() {}));
     _orderSearchC.addListener(() => setState(() {}));
     _inventorySearchC.addListener(() => setState(() {}));
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadInitial());
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await _loadInitial();
+      _startAutoRefresh();
+    });
   }
+  /// Starts auto-refresh timer for products
+void _startAutoRefresh() {
+  _productRefreshTimer = Timer.periodic(_refreshInterval, (_) async {
+    if (mounted && _selectedSection == 1) { 
+      debugPrint('[AutoRefresh] Refreshing products...');
+      setState(() => _isAutoRefreshing = true);
+      await _fetchProducts(loader: false);
+      if (mounted) setState(() => _isAutoRefreshing = false);
+    }
+  });
+}
+
+/// Stops the auto-refresh timer
+void _stopAutoRefresh() {
+  if (_productRefreshTimer.isActive) {
+    _productRefreshTimer.cancel();
+    debugPrint('[AutoRefresh] Timer stopped');
+  }
+}
+
+/// Manual refresh handler (called by RefreshIndicator)
+Future<void> _onRefresh() async {
+  debugPrint('[ManualRefresh] User initiated refresh');
+  await _fetchProducts(loader: false);
+}
 
   @override
   void dispose() {
+    _stopAutoRefresh();
     _productSearchC.dispose();
     _orderSearchC.dispose();
     _inventorySearchC.dispose();
@@ -629,6 +664,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
       _buildOrdersTab(),
       _buildAnalyticsTab(),
     ];
+    
 
     return Scaffold(
       backgroundColor: _kBg,
@@ -737,6 +773,11 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
                   return GestureDetector(
                     onTap: () {
                       setState(() => _selectedSection = i);
+                      if (i == 1) { // Products tab
+                         _startAutoRefresh();
+                        } else {
+                            _stopAutoRefresh();
+                           }
                       if (Scaffold.maybeOf(context)?.isDrawerOpen ?? false) {
                         Navigator.of(context).pop();
                       }
@@ -917,80 +958,92 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen>
   // ─────────────────────────────────────────────────────────────────────────
   //  PRODUCTS TAB
   // ─────────────────────────────────────────────────────────────────────────
-  Widget _buildProductsTab() {
-    final filtered      = _filteredProducts;
-    final activeCount   = _products.where((p) => (p['listingStatus'] ?? '').toString().toUpperCase() == 'ACTIVE').length;
-    final draftCount    = _products.where((p) => (p['listingStatus'] ?? '').toString().toUpperCase() == 'DRAFT').length;
-    final inactiveCount = _products.where((p) => (p['listingStatus'] ?? '').toString().toUpperCase() == 'INACTIVE').length;
-
-    return Column(children: [
-      Container(
-        color: _kCard,
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text('Products', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: _kText)),
-                Text('${_products.length} products in catalogue', style: const TextStyle(color: _kTextMuted, fontSize: 12)),
-              ]),
+ Widget _buildProductsTab() {
+  return RefreshIndicator(
+    onRefresh: _onRefresh,
+    color: _kTeal,
+    backgroundColor: Colors.white,
+    strokeWidth: 2.5,
+    child: Column(children: [
+      // Header with Add Product button
+      Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(children: [
+          Expanded(
+            child: _SearchBar(
+              controller: _productSearchC,
+              hint: 'Search products...',
+              onSubmit: (q) => _searchProducts(q),
+              onClear: () {
+                _productSearchC.clear();
+                _fetchProducts(loader: true);
+              },
             ),
-            _TealButton(label: '+ Add Product', onPressed: _showAddProductDialog),
-          ]),
-          const SizedBox(height: 16),
-          _SearchBar(
-            controller: _productSearchC,
-            hint: 'Search by name or SKU…',
-            onSubmit: _searchProducts,
-            onClear: () { _productSearchC.clear(); _fetchProducts(loader: true); },
           ),
-          const SizedBox(height: 12),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(children: [
-              for (final entry in {
-                'All': _products.length,
-                'ACTIVE': activeCount,
-                'DRAFT': draftCount,
-                'INACTIVE': inactiveCount,
-              }.entries)
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: _FilterPill(
-                    label: entry.key,
-                    count: entry.value,
-                    active: _productFilterStatus == entry.key,
-                    onTap: () => setState(() => _productFilterStatus = entry.key),
-                  ),
-                ),
-            ]),
+          const SizedBox(width: 12),
+          _TealButton(
+            label: 'Add Product',
+            icon: Icons.add_rounded,
+            onPressed: _showAddProductDialog,
+            compact: true,
           ),
         ]),
       ),
-      Container(height: 1, color: _kBorder),
+
+      // Filter pills
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(children: [
+            _FilterPill(label: 'All', active: _productFilterStatus == 'All', onTap: () => setState(() => _productFilterStatus = 'All')),
+            _FilterPill(label: 'Active', active: _productFilterStatus == 'Active', onTap: () => setState(() => _productFilterStatus = 'Active')),
+            _FilterPill(label: 'Draft', active: _productFilterStatus == 'Draft', onTap: () => setState(() => _productFilterStatus = 'Draft')),
+            _FilterPill(label: 'Inactive', active: _productFilterStatus == 'Inactive', onTap: () => setState(() => _productFilterStatus = 'Inactive')),
+          ]),
+        ),
+      ),
+
+      // Auto-refresh indicator badge
+      if (_isAutoRefreshing)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Row(children: [
+            SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(strokeWidth: 2, valueColor: AlwaysStoppedAnimation(_kTeal)),
+            ),
+            const SizedBox(width: 8),
+            Text('Updating...', style: TextStyle(fontSize: 12, color: _kTeal, fontWeight: FontWeight.w500)),
+          ]),
+        ),
+
+      // Products list
       Expanded(
-        child: filtered.isEmpty
+        child: _filteredProducts.isEmpty
             ? _EmptyState(
-                icon: _productSearchC.text.isNotEmpty ? Icons.search_off_rounded : Icons.inventory_2_outlined,
-                label: _productSearchC.text.isNotEmpty ? 'No products match your search' : 'No products yet. Add your first product.',
-                action: _productSearchC.text.isEmpty
-                    ? _TealButton(label: '+ Add Product', onPressed: _showAddProductDialog)
-                    : null,
+                icon: Icons.inventory_2_rounded,
+                label: 'No products yet',
               )
             : ListView.builder(
-                padding: const EdgeInsets.all(16),
-                itemCount: filtered.length,
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                itemCount: _filteredProducts.length,
                 itemBuilder: (ctx, i) {
-                  final p = filtered[i] as Map<String, dynamic>? ?? {};
-                  return _ProductCard(
-                    product: p,
-                    onVariants: () => _showVariantsDialog(p),
+                  final product = _filteredProducts[i] as Map<String, dynamic>;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _ProductCard(
+                      product: product,
+                      onVariants: () => _showVariantsDialog(product),
+                    ),
                   );
                 },
               ),
       ),
-    ]);
-  }
+    ]),
+  );
+}
 
   // ─────────────────────────────────────────────────────────────────────────
   //  INVENTORY TAB

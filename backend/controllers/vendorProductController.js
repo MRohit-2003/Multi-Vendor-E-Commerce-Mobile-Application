@@ -145,31 +145,56 @@ export const createVendorProduct = async (req, res) => {
             return badRequest(res, "title, categoryId, and brandId are required");
         }
 
-        // ✅ FIX: Upload variant images asynchronously before creating the product
-        const preparedVariants = [];
-        if (Array.isArray(variants)) {
-            for (const v of variants) {
-                let uploadedImages = v.images || [];
-                // Upload base64 strings if present
-                if (v.images && Array.isArray(v.images) && v.images.length > 0) {
-                    uploadedImages = await uploadMedia(v.images);
-                }
-                preparedVariants.push({ ...v, images: uploadedImages, approvalStatus: "pending" });
-            }
+        if (!Array.isArray(variants) || variants.length === 0) {
+            return badRequest(res, "At least one variant is required");
         }
 
-        const product = await Product.create(
-            {
-                vendorId,
-                title,
-                description,
-                categoryId,
-                brandId,
-                material,
-                listingStatus: "draft", // Vendor must explicitly publish
-                variants: preparedVariants,
-            },
-            { include: [{ model: ProductVariant, as: "variants" }] }
+        // Prepare variants: Upload images & handle admin-only fields
+        const preparedVariants = [];
+        for (const v of variants) {
+            // Loosened validation: Check against undefined so a stock of '0' doesn't fail.
+            // Allow color and size to be optional.
+            if (!v.variantName || v.price === undefined || v.stock === undefined) {
+                return badRequest(res, "Each variant requires: variantName, price, and stock");
+            }
+
+            // Upload base64 images if present
+            let uploadedImages = [];
+            if (v.images && Array.isArray(v.images) && v.images.length > 0) {
+                uploadedImages = await uploadMedia(v.images);
+            }
+
+            // sku & discountPrice are admin-only.
+            // We provide temporary default values here to satisfy DB constraints.
+            preparedVariants.push({
+                variantName: v.variantName,
+                price: parseFloat(v.price) || 0,
+                color: v.color || "N/A",
+                size: v.size || "N/A",
+                stock: parseInt(v.stock) || 0,
+                images: uploadedImages,
+                approvalStatus: "pending", // Always pending until admin approves
+                
+                // Temporary defaults to prevent 500 DB Crash
+                sku: `TEMP-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+                discountPrice: 0 
+            });
+        }
+
+        // Create product (WITHOUT variants nested)
+        const product = await Product.create({
+            vendorId,
+            title,
+            description,
+            categoryId,
+            brandId,
+            material,
+            listingStatus: "draft",
+        });
+
+        // Create variants separately
+        await ProductVariant.bulkCreate(
+            preparedVariants.map(v => ({ ...v, productId: product.id }))
         );
 
         // Attach tags if provided
@@ -185,10 +210,9 @@ export const createVendorProduct = async (req, res) => {
         created(res, freshProduct, "Product created successfully. Variants are pending admin approval.");
     } catch (error) {
         console.error("[createVendorProduct]", error);
-        serverError(res, "Failed to create product");
+        serverError(res, "Failed to create product: " + error.message);
     }
 };
-
 // ─────────────────────────────────────────────────────────────────────────────
 // PUT /api/vendor/products/:productId
 // Update an existing product — vendor must own the product
@@ -220,23 +244,38 @@ export const updateVendorProduct = async (req, res) => {
         if (Array.isArray(variants)) {
             for (const v of variants) {
                 
-                // ✅ FIX: Upload base64 images to Cloudinary before saving to DB
+                // Upload base64 images to Cloudinary before saving to DB
                 if (v.images && Array.isArray(v.images) && v.images.length > 0) {
                     v.images = await uploadMedia(v.images);
                 }
 
                 if (v.id) {
                     // Update existing variant → reset to pending approval
+                    // IMPORTANT: Destructure to remove admin-controlled fields so the vendor can't overwrite them
+                    const { sku, discountPrice, ...safeVariantData } = v;
+
                     await ProductVariant.update(
-                        { ...v, approvalStatus: "pending" },
+                        { ...safeVariantData, approvalStatus: "pending" },
                         { where: { id: v.id, productId } }
                     );
                 } else {
-                    // New variant
+                    // New variant added during update
+                    if (!v.variantName || v.price === undefined || v.stock === undefined) {
+                        return badRequest(res, "New variants require: variantName, price, and stock");
+                    }
+
                     await ProductVariant.create({
-                        ...v,
+                        variantName: v.variantName,
+                        price: parseFloat(v.price) || 0,
+                        color: v.color || "N/A",
+                        size: v.size || "N/A",
+                        stock: parseInt(v.stock) || 0,
+                        images: v.images || [],
                         productId,
                         approvalStatus: "pending",
+                        // Temporary defaults to prevent 500 DB Crash for new variants
+                        sku: `TEMP-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+                        discountPrice: 0
                     });
                 }
             }
